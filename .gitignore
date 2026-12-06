@@ -1,0 +1,13 @@
+/vendor/
+/node_modules/
+/cache/
+/tmp/
+/runs/
+/spool/
+/runtime/
+/config/local.config.php
+*.[e]nv*
+*.[s]qlite*
+*.[s]ock
+*.log
+*.tmp
