@@ -880,8 +880,35 @@ class IndexController extends AbstractActionController
         if (!$this->getRequest()->isPost()) {
             return null;
         }
-        $data = json_decode($this->getRequest()->getContent(), true);
-        return is_array($data) ? $data : null;
+        $data = json_decode($this->getRequest()->getContent());
+        if ($data instanceof \stdClass) {
+            $normalized = [];
+            foreach ($data as $key => $value) {
+                $normalized[$key] = $this->preserveEmptyJsonObjects($value);
+            }
+            return $normalized;
+        }
+        return is_array($data) ? $this->preserveEmptyJsonObjects($data) : null;
+    }
+
+    private function preserveEmptyJsonObjects($value)
+    {
+        if ($value instanceof \stdClass) {
+            $properties = get_object_vars($value);
+            if (!$properties) {
+                return new \stdClass();
+            }
+            foreach ($properties as $key => $property) {
+                $value->{$key} = $this->preserveEmptyJsonObjects($property);
+            }
+            return (array) $value;
+        }
+        if (is_array($value)) {
+            foreach ($value as $key => $item) {
+                $value[$key] = $this->preserveEmptyJsonObjects($item);
+            }
+        }
+        return $value;
     }
 
     private function callRunner(string $path, ?array $body, int $expectedStatus)

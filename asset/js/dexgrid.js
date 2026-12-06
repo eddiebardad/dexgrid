@@ -1709,14 +1709,21 @@
         button.textContent = "Aplicando lote…";
         setJobBusy(true);
         try {
+            const submittedChanges = changesPayload();
             const queued = await postJson("apply", {
-                changes: changesPayload(),
+                changes: submittedChanges,
                 preview_hash: lastPreview.preview_hash,
                 request_id: requestId(),
             });
             const result = await pollJob(queued.job_id);
             const errors = Array.isArray(result.errors) ? result.errors.length : 0;
-            if (!errors) cart = {};
+            const failedIds = new Set(
+                (result.errors || []).map((item) => String(item.item_id))
+            );
+            submittedChanges.forEach((change) => {
+                const id = String(change.item_id);
+                if (!failedIds.has(id)) delete cart[id];
+            });
             setJobBusy(false);
             saveCart();
             await reloadTable();
