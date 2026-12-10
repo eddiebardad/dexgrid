@@ -79,7 +79,11 @@ SQL
         $this->schemaReady = true;
     }
 
-    public function importBatch(array $batch, ?callable $authorizeItem = null): array
+    public function importBatch(
+        array $batch,
+        ?callable $authorizeItem = null,
+        bool $pruneUnseenPending = false
+    ): array
     {
         $this->ensureSchema();
         $normalized = $this->validateBatch($batch);
@@ -112,6 +116,7 @@ SQL
         $created = 0;
         $updated = 0;
         $dismissed = 0;
+        $prunedPending = 0;
         $now = $this->now();
         $this->connection->beginTransaction();
         try {
@@ -165,6 +170,14 @@ SQL
                 ]);
                 $created++;
             }
+            if ($pruneUnseenPending) {
+                $prunedPending = $this->connection->executeStatement(
+                    "DELETE FROM dexgrid_ai_proposals "
+                    . "WHERE status = 'pending' AND batch_id <> :batch_id",
+                    ['batch_id' => $normalized['batch_id']],
+                    ['batch_id' => ParameterType::STRING]
+                );
+            }
             $this->connection->commit();
         } catch (\Throwable $exception) {
             if ($this->connection->getTransactionNestingLevel() > 0) {
@@ -177,6 +190,7 @@ SQL
             'created' => $created,
             'updated' => $updated,
             'dismissed_unchanged' => $dismissed,
+            'pruned_pending' => $prunedPending,
         ];
     }
 
