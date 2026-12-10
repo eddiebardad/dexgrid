@@ -4,6 +4,9 @@ namespace DexGrid;
 use Laminas\Mvc\MvcEvent;
 use Laminas\ServiceManager\ServiceLocatorInterface;
 use Omeka\Module\AbstractModule;
+use DexGrid\Service\ProposalStore;
+
+require_once __DIR__ . '/src/Service/ProposalStore.php';
 
 class Module extends AbstractModule
 {
@@ -19,7 +22,27 @@ class Module extends AbstractModule
         $acl->allow(
             ['global_admin', 'site_admin'],
             'DexGrid\Controller\Admin\Index',
-            ['index', 'items', 'vocabularies', 'csrf', 'dry-run', 'apply', 'rollback', 'job-status', 'batches', 'active-job', 'parse-loader', 'export']
+            [
+                'index', 'items', 'vocabularies', 'csrf', 'dry-run', 'apply', 'rollback',
+                'job-status', 'batches', 'active-job', 'parse-loader', 'export',
+                'import-proposals', 'proposal-dismiss', 'proposal-complete', 'proposal-undo',
+            ]
         );
+        $acl->allow(null, 'DexGrid\Controller\Api\Proposals', 'import');
+    }
+
+    public function install(ServiceLocatorInterface $serviceLocator)
+    {
+        $this->ensureProposalTable($serviceLocator);
+    }
+
+    public function upgrade($oldVersion, $newVersion, ServiceLocatorInterface $serviceLocator)
+    {
+        $this->ensureProposalTable($serviceLocator);
+    }
+
+    private function ensureProposalTable(ServiceLocatorInterface $serviceLocator): void
+    {
+        (new ProposalStore($serviceLocator->get('Omeka\Connection')))->ensureSchema();
     }
 }

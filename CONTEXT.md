@@ -39,3 +39,10 @@
   CSRF handling, and that writes/simulation/rollback remain IPC-only.
 - Review the distributable tree for production paths, host identifiers,
   credentials, and runtime artifacts before packaging.
+
+## Current production UI and proposal contract
+
+- Nine main filters: search, category, provider, credential, AI proposals, language, visibility, rows, and level. The desktop layout keeps one row at 1280 px and above; contextual AI bulk actions are hidden until rows are selected.
+- Asset URLs use `filemtime`; legacy cart proposal references are reconciled from current pending server rows before apply.
+- Proposal API routing uses Key Auth with `__ADMIN__=false`, `__KEYAUTH__=true`, and no `__API__`; JSON is returned for auth and validation results without browser login redirects.
+- `ProposalBatch v1` is stored in `dexgrid_ai_proposals` pending human review. Its external `dexpaths` producer uses CINE-F 17 categories, Span-Level Guard, and cohort signals. `schema:ItemList` routes are distinct from course resources and are not published by inference.

@@ -5,6 +5,7 @@ return [
     'controllers' => [
         'factories' => [
             'DexGrid\Controller\Admin\Index' => Service\Controller\Admin\IndexControllerFactory::class,
+            'DexGrid\Controller\Api\Proposals' => Service\Controller\Api\ProposalsControllerFactory::class,
         ],
     ],
     'navigation' => [
@@ -38,11 +39,25 @@ return [
                                 'options' => [
                                     'route' => '/:action',
                                     'constraints' => [
-                                        'action' => 'items|vocabularies|csrf|dry-run|apply|rollback|job-status|batches|active-job|parse-loader|export',
+                                        'action' => 'items|vocabularies|csrf|dry-run|apply|rollback|job-status|batches|active-job|parse-loader|export|import-proposals|proposal-dismiss|proposal-complete|proposal-undo',
                                     ],
                                 ],
                             ],
                         ],
+                    ],
+                    'dexgrid-proposals-api' => [
+                        'type' => \Laminas\Router\Http\Literal::class,
+                        'options' => [
+                            'route' => '/dexgrid-api/proposals',
+                            'defaults' => [
+                                '__NAMESPACE__' => '',
+                                '__KEYAUTH__' => true,
+                                '__ADMIN__' => false,
+                                'controller' => 'DexGrid\Controller\Api\Proposals',
+                                'action' => 'import',
+                            ],
+                        ],
+                        'may_terminate' => true,
                     ],
                 ],
             ],

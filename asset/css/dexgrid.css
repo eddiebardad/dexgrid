@@ -761,14 +761,15 @@ dialog::backdrop {
 .dexgrid-filters {
     display: grid;
     grid-template-columns:
-        minmax(105px, 1.15fr)
-        minmax(100px, 1.1fr)
-        minmax(82px, .9fr)
-        minmax(105px, 1.1fr)
-        minmax(78px, .8fr)
-        minmax(92px, .95fr)
-        minmax(190px, 2.2fr)
-        minmax(68px, .65fr);
+        minmax(120px, 1.2fr)
+        minmax(120px, 1.2fr)
+        minmax(118px, 1fr)
+        minmax(130px, 1.25fr)
+        minmax(76px, .65fr)
+        minmax(108px, .9fr)
+        minmax(140px, 1.35fr)
+        minmax(220px, 2fr)
+        minmax(74px, .6fr);
     align-items: end;
     flex-wrap: nowrap;
     gap: 8px;
@@ -795,19 +796,26 @@ dialog::backdrop {
 }
 
 .dexgrid-toolbar {
+    position: relative;
+    z-index: 30;
     align-items: center;
     flex-wrap: nowrap;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px;
     margin: 8px 0;
+    overflow: visible;
 }
 
 .dexgrid-selection,
 .dexgrid-tools {
+    position: relative;
+    z-index: 30;
+    overflow: visible;
     align-items: center;
     flex-wrap: nowrap;
+    flex: 0 0 auto;
     min-width: 0;
-    gap: 8px;
+    gap: 6px;
 }
 
 .dexgrid-selection label {
@@ -850,6 +858,23 @@ dialog::backdrop {
 .dexgrid-tools {
     justify-content: flex-end;
     margin-left: auto;
+}
+
+.dexgrid-wrap .button.dexgrid-filter-toggle {
+    border-color: transparent !important;
+    background: transparent !important;
+    color: var(--dexgrid-muted) !important;
+    font-size: 12px !important;
+    padding: 0 7px !important;
+}
+
+.dexgrid-wrap .button.dexgrid-filter-toggle:hover {
+    background: #f1f5f9 !important;
+}
+
+.dexgrid-custom-filters[hidden],
+.dexgrid-ai-bulk-actions[hidden] {
+    display: none !important;
 }
 
 .dexgrid-cartbar {
@@ -1001,6 +1026,209 @@ dialog::backdrop {
     display: none;
 }
 
+.dexgrid-ai-bulk-actions {
+    display: flex;
+    align-items: center;
+    flex: 0 0 100%;
+    gap: 8px;
+    min-width: 0;
+    width: 100%;
+    margin: 8px 0;
+    padding: 6px 8px;
+    overflow-x: auto;
+    border: 1px solid #dbeafe;
+    border-radius: 7px;
+    background: #f8fbff;
+}
+
+.dexgrid-ai-bulk-actions strong {
+    flex: 0 0 auto;
+    color: #334155;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.dexgrid-wrap .dexgrid-ai-bulk-actions > button {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: max-content;
+    min-height: 40px !important;
+    height: auto !important;
+    padding: 6px 8px !important;
+    text-align: center;
+    white-space: nowrap !important;
+}
+
+.dexgrid-proposals {
+    display: grid;
+    gap: 8px;
+    min-width: 280px;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+#dexgrid-table .tabulator-cell[tabulator-field="proposals"] {
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+.dexgrid-proposal {
+    padding: 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #f8fafc;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+.dexgrid-proposal.is-in-cart {
+    border-color: #86c89a;
+    background: #f0fdf4;
+}
+
+.dexgrid-proposal-heading,
+.dexgrid-proposal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+}
+
+.dexgrid-proposal-heading {
+    margin-bottom: 5px;
+}
+
+.dexgrid-proposal-badge,
+.dexgrid-proposal-confidence,
+.dexgrid-proposal-warning,
+.dexgrid-proposal-vendor {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    color: #1e293b;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.dexgrid-proposal-badge.is-applied {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.dexgrid-proposal-warning {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.dexgrid-proposal-summary,
+.dexgrid-proposal-metadata {
+    margin: 4px 0;
+    line-height: 1.35;
+}
+
+.dexgrid-proposal details {
+    margin: 5px 0;
+}
+
+.dexgrid-proposal details summary {
+    list-style: none;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.dexgrid-proposal details summary::-webkit-details-marker {
+    display: none;
+}
+
+.dexgrid-proposal details summary::before {
+    display: inline-block;
+    width: 1.1em;
+    color: #475569;
+    content: "▸";
+}
+
+.dexgrid-proposal details[open] > summary::before {
+    content: "▾";
+}
+
+.dexgrid-proposal-detail-section {
+    margin: 8px 0;
+}
+
+.dexgrid-proposal-detail-section h4 {
+    margin: 0 0 3px;
+    font-size: .82rem;
+}
+
+.dexgrid-proposal-detail-section ul {
+    margin: 0;
+    padding-left: 1.25rem;
+}
+
+.dexgrid-proposal-detail-section li,
+.dexgrid-proposal-detail-section blockquote {
+    margin: 2px 0;
+    overflow-wrap: break-word;
+}
+
+.dexgrid-proposal-detail-section blockquote {
+    padding-left: .65rem;
+    border-left: 3px solid #cbd5e1;
+    color: #334155;
+}
+
+.dexgrid-proposal-metadata {
+    color: #475569;
+    font-size: .78rem;
+}
+
+.dexgrid-proposal-diff {
+    max-height: 12rem;
+    overflow: auto;
+    padding: 6px;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    background: #fff;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+.dexgrid-proposal-diff del {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.dexgrid-proposal-diff ins {
+    background: #dcfce7;
+    color: #166534;
+    text-decoration: none;
+}
+
+.dexgrid-proposal-actions {
+    margin-top: 6px;
+}
+
+.dexgrid-proposal-accept.is-in-cart {
+    border-color: #15803d !important;
+    background: #15803d !important;
+    color: #fff !important;
+}
+
+.dexgrid-wrap .dexgrid-proposal-dismiss {
+    border-color: transparent !important;
+    background: transparent !important;
+    color: #64748b !important;
+    box-shadow: none !important;
+    font-size: .78rem;
+}
+
+.dexgrid-wrap .dexgrid-proposal-dismiss:hover:not(:disabled) {
+    border-color: #cbd5e1 !important;
+    background: #f1f5f9 !important;
+    color: #334155 !important;
+}
+
 .dexgrid-loader-drop {
     max-width: 100%;
     min-height: 150px;
@@ -1092,17 +1320,39 @@ dialog::backdrop {
     to { opacity: 1; }
 }
 
-@media (max-width: 1180px) {
+@media (min-width: 761px) and (max-width: 1279px) {
     .dexgrid-filters {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
-    .dexgrid-toolbar {
-        flex-wrap: wrap;
+    .dexgrid-selection {
+        gap: 4px;
     }
 
     .dexgrid-custom-filters-heading,
     .dexgrid-custom-filter-actions {
+        flex-wrap: wrap;
+    }
+
+    .dexgrid-selection #dexgrid-bulk-field {
+        width: 130px;
+        min-width: 130px;
+        max-width: 130px;
+    }
+
+    .dexgrid-wrap .dexgrid-toolbar :is(button, .button) {
+        padding-right: 7px !important;
+        padding-left: 7px !important;
+        font-size: 12px !important;
+    }
+}
+
+@media (max-width: 1179px) {
+    .dexgrid-toolbar {
+        flex-wrap: wrap;
+    }
+
+    .dexgrid-tools {
         flex-wrap: wrap;
     }
 }
@@ -1135,6 +1385,10 @@ dialog::backdrop {
     .dexgrid-tools {
         width: 100%;
         margin-left: 0;
+    }
+
+    .dexgrid-ai-bulk-actions {
+        overflow-x: auto;
     }
 
     .dexgrid-tools .dexgrid-popover-wrap,

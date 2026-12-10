@@ -26,6 +26,8 @@ $bootstrapJson = json_encode(
         <div class="dexgrid-topbar-actions">
             <a class="button" href="/admin/dex-ingest">Abrir DexIngest</a>
             <button type="button" class="button" id="dexgrid-loader-open">Cargar CSV (Loader)</button>
+            <button type="button" class="button" id="dexgrid-proposals-open">Importar propuestas IA (.json)</button>
+            <input id="dexgrid-proposals-file" class="dexgrid-sr-only" type="file" accept=".json,application/json">
             <button type="button" class="button" id="dexgrid-history-open">Historial y rollback</button>
         </div>
     </div>
@@ -40,6 +42,7 @@ $bootstrapJson = json_encode(
         <button type="button" data-quality="no_level">Sin nivel <span data-count="no_level">—</span></button>
         <button type="button" data-quality="no_keywords">Sin keywords <span data-count="no_keywords">—</span></button>
         <button type="button" data-quality="no_duration">Sin duración <span data-count="no_duration">—</span></button>
+        <button type="button" data-quality="proposals">Con propuesta IA <span data-count="pending_proposals">—</span></button>
     </nav>
 
     <form class="dexgrid-filters" id="dexgrid-filters">
@@ -53,6 +56,19 @@ $bootstrapJson = json_encode(
         <datalist id="dexgrid-language-options"></datalist>
         <label>Visibilidad
             <select name="visibility"><option value="">Todas</option><option value="public">Públicos</option><option value="private">Privados</option></select>
+        </label>
+        <label>Propuestas IA
+            <select name="proposal_filter">
+                <option value="">Sin filtrar</option>
+                <option value="all">Todas con propuesta</option>
+                <option value="confidence_high">Confianza alta</option>
+                <option value="fill_empty">Rellenar vacíos</option>
+                <option value="reclassify">Reclasificar categoría</option>
+                <option value="promo_trim">Podar promo en descripción</option>
+                <option value="ready_to_publish">Listos para publicar</option>
+                <option value="closed_expired">Cohortes cerradas / vencidas</option>
+                <option value="replacement">Reemplazo de edición anual</option>
+            </select>
         </label>
         <label class="dexgrid-search">Buscar <input name="search" type="search" maxlength="160" placeholder="Título, descripción, ID, slug o URL"></label>
         <label>Filas
@@ -79,6 +95,10 @@ $bootstrapJson = json_encode(
             <label class="dexgrid-inline-check"><input id="dexgrid-changed-filter" type="checkbox"> Solo carrito</label>
         </div>
         <div class="dexgrid-tools">
+            <button type="button" class="button dexgrid-filter-toggle" id="dexgrid-filter-toggle"
+                aria-expanded="false" aria-controls="dexgrid-custom-filters">
+                Filtros personalizados <span id="dexgrid-filter-count" hidden></span>
+            </button>
             <div class="dexgrid-popover-wrap" id="dexgrid-columns-wrap">
                 <button type="button" class="button" id="dexgrid-columns-toggle" aria-expanded="false" aria-controls="dexgrid-columns-popover">
                     Columnas (<span id="dexgrid-columns-count">—</span>)
@@ -130,7 +150,7 @@ $bootstrapJson = json_encode(
         </div>
     </div>
 
-    <section class="dexgrid-custom-filters" id="dexgrid-custom-filters" aria-label="Filtros personalizados">
+    <section class="dexgrid-custom-filters" id="dexgrid-custom-filters" aria-label="Filtros personalizados" hidden>
         <div class="dexgrid-custom-filters-heading">
             <strong>Filtros personalizados</strong>
             <div class="dexgrid-custom-filter-actions">
@@ -156,6 +176,13 @@ $bootstrapJson = json_encode(
         <span id="dexgrid-active-progress-label"></span>
     </div>
 
+    <div class="dexgrid-ai-bulk-actions" id="dexgrid-ai-bulk-actions" aria-label="Acciones de propuestas IA" hidden>
+        <strong id="dexgrid-ai-selected-count">0 seleccionados · IA:</strong>
+        <button type="button" class="button" id="dexgrid-ai-accept-fields" disabled>Aceptar campos seleccionados</button>
+        <button type="button" class="button" id="dexgrid-ai-publish" disabled>Aceptar y publicar borradores</button>
+        <button type="button" class="button" id="dexgrid-ai-tombstone" disabled>Aplicar lápida a cohortes cerradas</button>
+        <button type="button" class="button dexgrid-danger" id="dexgrid-ai-dismiss" disabled>Descartar propuestas seleccionadas</button>
+    </div>
     <div id="dexgrid-table" aria-label="Cursos de Cursodex"></div>
     <div id="dexgrid-alert" role="status" aria-live="polite"></div>
 

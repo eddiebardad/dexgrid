@@ -77,6 +77,7 @@
         ],
     };
     let cart = {};
+    let proposalTableReady = false;
     let quality = "all";
     let lastPreview = null;
     let vocab = bootstrap.vocabularies;
@@ -101,6 +102,28 @@
         "duration", "keywords", "description",
     ]);
     const filters = document.querySelector("#dexgrid-filters");
+    const customFilterPanel = document.querySelector("#dexgrid-custom-filters");
+    const customFilterToggle = document.querySelector("#dexgrid-filter-toggle");
+    const customFilterCount = document.querySelector("#dexgrid-filter-count");
+    let customFiltersOpen = false;
+
+    function syncCustomFilterPanel() {
+        const ruleCount = filterRules.length || appliedFilterRules.length;
+        if (ruleCount > 0) customFiltersOpen = true;
+        customFilterPanel.hidden = !customFiltersOpen;
+        customFilterToggle.setAttribute("aria-expanded", String(customFiltersOpen));
+        customFilterCount.hidden = ruleCount === 0;
+        customFilterCount.textContent = `(${ruleCount})`;
+    }
+
+    customFilterToggle.addEventListener("click", () => {
+        if (filterRules.length || appliedFilterRules.length) {
+            customFiltersOpen = true;
+        } else {
+            customFiltersOpen = !customFiltersOpen;
+        }
+        syncCustomFilterPanel();
+    });
 
     try {
         const storedColumns = JSON.parse(localStorage.getItem(columnStorageKey) || "null");
@@ -144,6 +167,9 @@
             }
         }
         renderCartBar();
+        if (proposalTableReady) {
+            requestAnimationFrame(refreshProposalCards);
+        }
     };
     const normalizeValue = (field, value) => {
         if (field === "is_public") return Boolean(value);
@@ -206,13 +232,33 @@
         document.querySelector("#dexgrid-dry-run").disabled = count === 0 || jobInFlight || previewInFlight;
     }
 
-    function setField(row, field, value) {
+    function setField(row, field, value, proposalRef = null, options = {}) {
         const id = String(row.id);
         value = normalizeValue(field, value);
         const serverRow = serverRows.get(id) || row;
         const original = currentValue(serverRow, field);
         const existing = cart[id] || { action: "update", fields: {}, before: {} };
         existing.title = String(serverRow.title || row.title || existing.title || "");
+        if (
+            !proposalRef
+            && Object.values(existing.proposal_refs || {}).some((reference) =>
+                reference.field !== field && !(field === "is_public" && reference.field === "lifecycle")
+            )
+        ) {
+            if (field === "is_public") row.is_public = Boolean(serverRow.is_public);
+            else row[field] = serverRow[field];
+            showAlert("Retira las propuestas IA del carrito antes de añadir otro cambio a este curso.", "warning");
+            table.updateData([row]);
+            return false;
+        }
+        if (existing.proposal_refs) {
+            for (const [proposalId, reference] of Object.entries(existing.proposal_refs)) {
+                if (reference.field === field || (field === "is_public" && reference.field === "lifecycle")) {
+                    delete existing.proposal_refs[proposalId];
+                }
+            }
+            if (!Object.keys(existing.proposal_refs).length) delete existing.proposal_refs;
+        }
         if (!(field in existing.before)) existing.before[field] = original;
         if (JSON.stringify(value) === JSON.stringify(normalizeValue(field, existing.before[field]))) {
             delete existing.fields[field];
@@ -223,10 +269,15 @@
         }
         if (!Object.keys(existing.fields).length && existing.action !== "delete") delete cart[id];
         else cart[id] = existing;
+        if (proposalRef && cart[id]) {
+            cart[id].proposal_refs = cart[id].proposal_refs || {};
+            cart[id].proposal_refs[String(proposalRef.proposal_id)] = proposalRef;
+        }
         if (field === "is_public") row.is_public = Boolean(value);
         else row[field] = value;
-        saveCart();
-        table.updateData([row]);
+        if (options.save !== false) saveCart();
+        if (options.update !== false) table.updateData([row]);
+        return true;
     }
 
     function optionsFor(field) {
@@ -375,6 +426,7 @@
             row.append(fieldLabel, operatorLabel, valueLabel, remove);
             container.append(row);
         });
+        syncCustomFilterPanel();
     }
 
     function setFilterError(message = "") {
@@ -457,6 +509,7 @@
                 const result = bootstrap.initialItems;
                 updateExportCount(result.total);
                 serverRows = new Map(result.data.map((row) => [String(row.id), row]));
+                if (reconcileCartProposalRows(result.data)) saveCart();
                 return {
                     ...result,
                     data: result.data.map((row) => {
@@ -509,6 +562,7 @@
             });
         }
         serverRows = new Map(result.data.map((row) => [String(row.id), row]));
+        if (reconcileCartProposalRows(result.data)) saveCart();
         const rows = result.data.map((row) => {
             const change = cart[String(row.id)];
             return change?.action === "delete" ? row : { ...row, ...(change?.fields || {}) };
@@ -587,6 +641,323 @@
         ).join("")}</span>`;
     };
 
+    const proposalFieldLabels = {
+        category: "Categoría",
+        level: "Nivel",
+        description: "Descripción",
+        lifecycle: "Estado",
+    };
+    const proposalLifecycleLabels = {
+        publish_ready: "Publicar borrador",
+        replace_retired_cohort: "Publicar reemplazo y retirar edición anterior",
+        tombstone_closed: "Aplicar lápida (cohorte cerrada)",
+        unpublish_expired: "Retirar curso vencido",
+    };
+    const proposalSummaryText = (value) => String(value ?? "").trim() || "(vacío)";
+    const evidenceTierLabels = {
+        alta_temario: "Temario completo",
+        full_syllabus: "Temario completo",
+        high_syllabus: "Temario completo",
+        medium_syllabus: "Temario",
+        low_syllabus: "Temario",
+        temario_completo: "Temario completo",
+        syllabus: "Temario",
+        alta_descripcion: "Descripción",
+        media_descripcion: "Descripción",
+        baja_descripcion: "Descripción",
+        description: "Descripción",
+        description_only: "Descripción",
+        solo_titulo: "Solo título",
+        baja_titulo: "Solo título",
+        title: "Solo título",
+        title_only: "Solo título",
+    };
+    const proposalFormatter = (cell) => {
+        const container = document.createElement("div");
+        container.className = "dexgrid-proposals";
+        const tabulatorRow = cell.getRow();
+        const row = tabulatorRow.getData();
+        const proposals = Array.isArray(row.proposals) ? row.proposals : [];
+        if (!proposals.length) {
+            container.textContent = "—";
+            return container;
+        }
+        for (const proposal of proposals) {
+            const card = document.createElement("article");
+            card.className = "dexgrid-proposal";
+            if (proposalIsInCart(row, proposal)) card.classList.add("is-in-cart");
+            const heading = document.createElement("div");
+            heading.className = "dexgrid-proposal-heading";
+            const badge = document.createElement("span");
+            badge.className = `dexgrid-proposal-badge ${proposal.status === "applied" ? "is-applied" : ""}`;
+            badge.textContent = proposalFieldLabels[proposal.field_name] || "Propuesta";
+            heading.append(badge);
+            const confidence = document.createElement("span");
+            confidence.className = "dexgrid-proposal-confidence";
+            confidence.textContent = `Confianza ${proposal.confidence}`;
+            heading.append(confidence);
+            if (proposal.stale) {
+                const stale = document.createElement("span");
+                stale.className = "dexgrid-proposal-warning";
+                stale.textContent = "Desactualizada (Stale)";
+                heading.append(stale);
+            }
+            if (proposal.manual_override) {
+                const manual = document.createElement("span");
+                manual.className = "dexgrid-proposal-warning";
+                manual.textContent = "Con curación manual previa";
+                heading.append(manual);
+            }
+            card.append(heading);
+
+            const summary = document.createElement("p");
+            summary.className = "dexgrid-proposal-summary";
+            const currentSummary = proposal.field_name === "lifecycle"
+                ? (proposal.current_value_now === "public" ? "Publicado" : "Privado")
+                : proposalSummaryText(proposal.current_value_now);
+            const proposedSummary = proposal.proposal_kind === "lifecycle"
+                ? proposalLifecycleLabels[proposal.proposed_value] || String(proposal.proposed_value)
+                : proposalSummaryText(proposal.proposed_value);
+            summary.textContent = `${currentSummary} → ${proposedSummary}`;
+            card.append(summary);
+
+            const details = document.createElement("details");
+            const detailsSummary = document.createElement("summary");
+            const diffOps = Array.isArray(proposal.diff_ops) ? proposal.diff_ops : [];
+            detailsSummary.textContent = diffOps.length
+                ? "Ver diff, temario y evidencia"
+                : "Ver temario y evidencia";
+            details.addEventListener("click", (event) => event.stopPropagation());
+            detailsSummary.addEventListener("click", (event) => event.stopPropagation());
+            details.addEventListener("toggle", () => {
+                requestAnimationFrame(() => tabulatorRow.normalizeHeight());
+            });
+            details.append(detailsSummary);
+            if (diffOps.length) {
+                const diffSection = document.createElement("section");
+                diffSection.className = "dexgrid-proposal-detail-section";
+                const diffHeading = document.createElement("h4");
+                diffHeading.textContent = "Cambio en descripción (Diff)";
+                const diff = document.createElement("div");
+                diff.className = "dexgrid-proposal-diff";
+                for (const operation of diffOps) {
+                    const operationType = String(operation.op || operation.type || "equal");
+                    const appendDiffText = (tag, text) => {
+                        const node = document.createElement(tag);
+                        node.textContent = String(text ?? "");
+                        diff.append(node);
+                    };
+                    if (operationType === "delete" || operationType === "removed") {
+                        appendDiffText("del", operation.text ?? operation.old);
+                    } else if (operationType === "insert" || operationType === "added") {
+                        appendDiffText("ins", operation.text ?? operation.new);
+                    } else if (operationType === "replace") {
+                        appendDiffText("del", operation.old);
+                        appendDiffText("ins", operation.new);
+                    } else {
+                        appendDiffText("span", operation.text);
+                    }
+                }
+                diffSection.append(diffHeading, diff);
+                details.append(diffSection);
+            }
+
+            const context = proposal.analysis_context || {};
+            const appendPreview = (label, value) => {
+                const text = String(value ?? "").trim();
+                if (!text) return;
+                const section = document.createElement("section");
+                section.className = "dexgrid-proposal-detail-section";
+                const title = document.createElement("h4");
+                title.textContent = label;
+                const list = document.createElement("ul");
+                text.split(" • ").map((part) => part.trim()).filter(Boolean).forEach((part) => {
+                    const item = document.createElement("li");
+                    item.textContent = part;
+                    list.append(item);
+                });
+                section.append(title, list);
+                details.append(section);
+            };
+            appendPreview("Temario", context.syllabus_preview);
+            appendPreview("Competencias", context.teaches_preview);
+
+            if (context.evidence_quote) {
+                const quoteSection = document.createElement("section");
+                quoteSection.className = "dexgrid-proposal-detail-section";
+                const quoteHeading = document.createElement("h4");
+                quoteHeading.textContent = "Cita de evidencia";
+                const quote = document.createElement("blockquote");
+                quote.textContent = String(context.evidence_quote);
+                quoteSection.append(quoteHeading, quote);
+                details.append(quoteSection);
+            }
+
+            const metadata = document.createElement("p");
+            metadata.className = "dexgrid-proposal-metadata";
+            const metadataValues = [];
+            const tierValue = String(context.evidence_tier || "").trim().toLowerCase();
+            const evidenceTier = evidenceTierLabels[tierValue]
+                || (tierValue.includes("temario") || tierValue.includes("syllabus") ? "Temario completo"
+                    : tierValue.includes("descripcion") || tierValue.includes("description") ? "Descripción"
+                        : tierValue.includes("titulo") || tierValue.includes("title") ? "Solo título" : "");
+            if (evidenceTier) metadataValues.push(`Evidencia: ${evidenceTier}`);
+            if (context.vendor_product) metadataValues.push(`Producto: ${String(context.vendor_product)}`);
+            if (typeof context.enrollment_open === "boolean") {
+                metadataValues.push(`Inscripción abierta: ${context.enrollment_open ? "Sí" : "No"}`);
+            }
+            if (context.expiration_date) metadataValues.push(`Expira: ${String(context.expiration_date)}`);
+            if (metadataValues.length) {
+                const labelNode = document.createElement("strong");
+                labelNode.textContent = "Detalles: ";
+                metadata.append(labelNode, document.createTextNode(metadataValues.join(" · ")));
+                details.append(metadata);
+            }
+            card.append(details);
+
+            const actions = document.createElement("div");
+            actions.className = "dexgrid-proposal-actions";
+            if (proposal.status === "pending") {
+                const accept = document.createElement("button");
+                accept.type = "button";
+                const inCart = proposalIsInCart(row, proposal);
+                accept.className = `button dexgrid-proposal-accept${inCart ? " is-in-cart" : ""}`;
+                accept.textContent = inCart ? "✓ En carrito" : "Aceptar";
+                accept.disabled = jobInFlight;
+                accept.addEventListener("click", (event) => {
+                    event.stopPropagation();
+                    const changed = inCart
+                        ? removeProposalFromCart(row, proposal)
+                        : queueProposal(row, proposal, { allowForce: true });
+                    if (changed) {
+                        requestAnimationFrame(() => {
+                            if (tabulatorRow.getElement().isConnected) tabulatorRow.normalizeHeight();
+                        });
+                    }
+                });
+                const dismiss = document.createElement("button");
+                dismiss.type = "button";
+                dismiss.className = "button dexgrid-proposal-dismiss";
+                dismiss.textContent = "Descartar IA";
+                dismiss.title = "Rechazar permanentemente esta sugerencia de la IA";
+                dismiss.disabled = jobInFlight;
+                dismiss.addEventListener("click", (event) => {
+                    event.stopPropagation();
+                    dismissProposals([proposal.id], tabulatorRow);
+                });
+                actions.append(accept, dismiss);
+            } else if (proposal.status === "applied" && proposal.apply_group_id) {
+                const undo = document.createElement("button");
+                undo.type = "button";
+                undo.className = "button";
+                undo.textContent = "Deshacer último cambio aplicado";
+                undo.disabled = jobInFlight;
+                undo.addEventListener("click", (event) => {
+                    event.stopPropagation();
+                    undoProposal(proposal);
+                });
+                actions.append(undo);
+            }
+            card.append(actions);
+            container.append(card);
+        }
+        return container;
+    };
+    function proposalIsInCart(row, proposal) {
+        const entry = cart[String(row.id)];
+        if (!entry) return false;
+        if (proposal.proposal_kind === "field") {
+            const field = String(proposal.field_name);
+            return entry.action !== "delete"
+                && Object.hasOwn(entry.fields || {}, field)
+                && JSON.stringify(normalizeValue(field, entry.fields[field]))
+                    === JSON.stringify(normalizeValue(field, proposal.proposed_value));
+        }
+        if (proposal.proposed_value === "tombstone_closed") {
+            return entry.action === "delete";
+        }
+        if (proposal.proposed_value === "replace_retired_cohort") {
+            const replacementId = String(proposal.analysis_context?.replaces_item_id || "");
+            return entry.action !== "delete"
+                && entry.fields?.is_public === true
+                && cart[replacementId]?.action === "delete";
+        }
+        const expectedVisibility = proposal.proposed_value === "publish_ready";
+        return (proposal.proposed_value === "publish_ready" || proposal.proposed_value === "unpublish_expired")
+            && entry.action !== "delete"
+            && Object.hasOwn(entry.fields || {}, "is_public")
+            && Boolean(entry.fields.is_public) === expectedVisibility;
+    }
+
+    function removeProposalFromCart(row, proposal) {
+        const proposalId = String(proposal.id);
+        const removedEntries = [];
+        const proposedValue = String(proposal.proposed_value);
+        const expectedFields = proposal.proposal_kind === "field"
+            ? [[String(row.id), String(proposal.field_name), proposal.proposed_value]]
+            : proposedValue === "publish_ready"
+                ? [[String(row.id), "is_public", true]]
+                : proposedValue === "unpublish_expired"
+                    ? [[String(row.id), "is_public", false]]
+                    : proposedValue === "replace_retired_cohort"
+                        ? [[String(row.id), "is_public", true]]
+                        : [];
+        if (proposedValue === "replace_retired_cohort") {
+            expectedFields.push([String(proposal.analysis_context?.replaces_item_id || ""), "delete", true]);
+        } else if (proposedValue === "tombstone_closed") {
+            expectedFields.push([String(row.id), "delete", true]);
+        }
+        for (const [itemId, entry] of Object.entries(cart)) {
+            const expected = expectedFields.find(([expectedId]) => expectedId === itemId);
+            const reference = entry.proposal_refs?.[proposalId];
+            const matchesSuggestedChange = expected && (expected[1] === "delete"
+                ? entry.action === "delete"
+                : entry.action !== "delete"
+                    && Object.hasOwn(entry.fields || {}, expected[1])
+                    && JSON.stringify(normalizeValue(expected[1], entry.fields[expected[1]]))
+                        === JSON.stringify(normalizeValue(expected[1], expected[2])));
+            if (!reference && !matchesSuggestedChange) continue;
+            removedEntries.push([itemId, {
+                ...entry,
+                fields: { ...(entry.fields || {}) },
+                before: { ...(entry.before || {}) },
+                proposal_refs: { ...(entry.proposal_refs || {}) },
+            }]);
+            if (reference) {
+                delete entry.proposal_refs[proposalId];
+                if (!Object.keys(entry.proposal_refs).length) delete entry.proposal_refs;
+            }
+            if (entry.action === "delete") {
+                if (!entry.proposal_refs) delete cart[itemId];
+                continue;
+            }
+            const field = reference?.field === "lifecycle" ? "is_public" : reference?.field
+                || expected?.[1];
+            if (!field || field === "delete") continue;
+            delete entry.fields[field];
+            delete entry.before[field];
+            if (!Object.keys(entry.fields || {}).length && !entry.proposal_refs) delete cart[itemId];
+        }
+        if (!removedEntries.length) return false;
+        saveCart();
+        renderCart();
+        if (cartOnly()) reloadTable();
+        else restoreCartRows(removedEntries);
+        requestAnimationFrame(refreshProposalCards);
+        showAlert("Propuesta retirada del carrito.", "success");
+        return true;
+    }
+
+    function refreshProposalCards() {
+        if (!proposalTableReady) return;
+        table.getRows("active").forEach((row) => {
+            const cell = row.getCell("proposals");
+            if (!cell) return;
+            cell.getElement().replaceChildren(proposalFormatter(cell));
+            row.normalizeHeight();
+        });
+    }
+
     const dataColumnSettings = {
         is_public: { formatter: "tickCross", editor: publicEditor, width: 92, frozen: true, formatterParams: { allowEmpty: false, tickElement: "Público", crossElement: "Privado" } },
         category: { headerSort: false, editor: "list", editorParams: { valuesLookup: () => optionsFor("category"), clearable: false }, minWidth: 240 },
@@ -618,6 +989,7 @@
             ...dataColumnSettings.is_public,
         },
         { title: "Título", field: "title", editor: "input", width: 230, minWidth: 230, maxWidth: 230, frozen: true, formatter: truncateFormatter },
+        { title: "Propuestas IA", field: "proposals", headerSort: false, width: 410, minWidth: 360, resizable: true, formatter: proposalFormatter, variableHeight: true },
         ...columnOptions.filter(({ field }) => field !== "is_public").map(({ field, label }) => ({
             title: label,
             field,
@@ -902,10 +1274,21 @@
     });
     table.on("rowSelectionChanged", (data, rows) => {
         document.querySelector("#dexgrid-bulk-apply").disabled = rows.length === 0;
+        updateProposalBulkActions(rows);
     });
-    table.on("dataProcessed", applyCartToLoadedRows);
-    table.on("renderComplete", applyCartToLoadedRows);
+    table.on("dataProcessed", () => {
+        applyCartToLoadedRows();
+        updateProposalBulkActions();
+    });
+    table.on("renderComplete", () => {
+        applyCartToLoadedRows();
+        updateProposalBulkActions();
+    });
+    proposalTableReady = true;
     document.querySelector("#dexgrid-bulk-apply").disabled = true;
+    ["#dexgrid-ai-accept-fields", "#dexgrid-ai-publish", "#dexgrid-ai-tombstone", "#dexgrid-ai-dismiss"]
+        .forEach((selector) => { document.querySelector(selector).disabled = true; });
+    updateProposalBulkActions();
     const reloadTable = () => table.setData(endpoint);
 
     function saveVisibleColumns() {
@@ -1361,7 +1744,12 @@
 
     document.querySelectorAll(".dexgrid-quality button").forEach((button) => {
         button.addEventListener("click", () => {
-            quality = button.dataset.quality;
+            if (button.dataset.quality === "proposals") {
+                quality = "all";
+                filters.elements.proposal_filter.value = "all";
+            } else {
+                quality = button.dataset.quality;
+            }
             document.querySelectorAll(".dexgrid-quality button").forEach((item) => item.classList.toggle("active", item === button));
             reloadTable();
         });
@@ -1510,6 +1898,189 @@
             fields: entry.fields || {},
         }));
     }
+    function storedProposalReferences(entry) {
+        const stored = entry?.proposal_refs;
+        const pairs = Array.isArray(stored)
+            ? stored.map((reference, index) => [String(index), reference])
+            : stored && typeof stored === "object"
+                ? Object.entries(stored)
+                : [];
+        return pairs.flatMap(([key, reference]) => {
+            const object = reference && typeof reference === "object" ? reference : {};
+            const rawId = object.proposal_id ?? object.proposalId ?? object.id
+                ?? (/^[1-9]\d*$/.test(key) ? key : reference);
+            const proposalId = Number(rawId);
+            if (!Number.isSafeInteger(proposalId) || proposalId < 1) return [];
+            const rawField = object.field ?? object.field_name ?? null;
+            const field = rawField === "" ? null : rawField === "is_public" ? "lifecycle" : rawField;
+            return [{
+                proposal_id: proposalId,
+                field,
+                force: object.force === true,
+            }];
+        });
+    }
+
+    function proposalMatchesCartEntry(row, entry, proposal) {
+        if (proposal.status !== "pending" || !entry) return [];
+        const action = entry.action || "update";
+        const fields = entry.fields && typeof entry.fields === "object" ? entry.fields : {};
+        if (proposal.proposal_kind === "field") {
+            const field = String(proposal.field_name || "");
+            if (
+                action !== "delete"
+                && field
+                && Object.hasOwn(fields, field)
+                && JSON.stringify(normalizeValue(field, fields[field]))
+                    === JSON.stringify(normalizeValue(field, proposal.proposed_value))
+            ) {
+                return [String(row.id)];
+            }
+            return [];
+        }
+
+        const proposedValue = String(proposal.proposed_value || "");
+        if (proposedValue === "tombstone_closed") {
+            return action === "delete" ? [String(row.id)] : [];
+        }
+        if (proposedValue === "publish_ready" || proposedValue === "unpublish_expired") {
+            const expected = proposedValue === "publish_ready";
+            return action !== "delete"
+                && Object.hasOwn(fields, "is_public")
+                && normalizeValue("is_public", fields.is_public) === expected
+                ? [String(row.id)]
+                : [];
+        }
+        if (proposedValue === "replace_retired_cohort") {
+            const oldId = Number(proposal.analysis_context?.replaces_item_id);
+            const oldEntry = cart[String(oldId)];
+            return action !== "delete"
+                && fields.is_public === true
+                && Number.isSafeInteger(oldId)
+                && oldId > 0
+                && oldEntry?.action === "delete"
+                ? [String(row.id), String(oldId)]
+                : [];
+        }
+        return [];
+    }
+
+    function reconcileCartProposalRows(rows) {
+        let changed = false;
+        const knownReferences = new Map();
+        Object.values(cart).forEach((entry) => {
+            storedProposalReferences(entry).forEach((reference) => {
+                if (!knownReferences.has(reference.proposal_id) || reference.force) {
+                    knownReferences.set(reference.proposal_id, reference);
+                }
+            });
+        });
+
+        (Array.isArray(rows) ? rows : []).forEach((row) => {
+            const itemId = String(row.id);
+            const entry = cart[itemId];
+            if (!entry || !Array.isArray(row.proposals)) return;
+            const nextReferences = {};
+            row.proposals.forEach((proposal) => {
+                const destinations = proposalMatchesCartEntry(row, entry, proposal);
+                if (!destinations.length) return;
+                const proposalId = Number(proposal.id);
+                const field = proposal.proposal_kind === "lifecycle"
+                    ? "lifecycle"
+                    : String(proposal.field_name || "");
+                if (!Number.isSafeInteger(proposalId) || proposalId < 1 || !field) return;
+                const oldReference = knownReferences.get(proposalId);
+                const reference = {
+                    proposal_id: proposalId,
+                    field,
+                    force: oldReference?.force === true,
+                };
+                nextReferences[String(proposalId)] = reference;
+                destinations.slice(1).forEach((destinationId) => {
+                    const destination = cart[destinationId];
+                    if (!destination || destination.action !== "delete") return;
+                    const previous = JSON.stringify(destination.proposal_refs || null);
+                    const refs = Object.fromEntries(
+                        storedProposalReferences(destination).map((storedRef) => [
+                            String(storedRef.proposal_id),
+                            storedRef,
+                        ])
+                    );
+                    refs[String(proposalId)] = reference;
+                    destination.proposal_refs = refs;
+                    if (previous !== JSON.stringify(destination.proposal_refs)) changed = true;
+                });
+            });
+            const previous = JSON.stringify(entry.proposal_refs || null);
+            if (Object.keys(nextReferences).length) entry.proposal_refs = nextReferences;
+            else delete entry.proposal_refs;
+            if (previous !== JSON.stringify(entry.proposal_refs || null)) changed = true;
+        });
+        return changed;
+    }
+
+    async function reconcileCartProposalReferences() {
+        const itemIds = Object.keys(cart);
+        if (!itemIds.length) return;
+        const requestPage = async (page) => getJson(`${endpoint}/items`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                only_cart: "1",
+                cart_ids: itemIds.join(","),
+                proposal_filter: "all",
+                quality: "all",
+                page: String(page),
+                per_page: "250",
+            }),
+        });
+        let page = 1;
+        let lastPage = 1;
+        let changed = false;
+        do {
+            const result = await requestPage(page);
+            changed = reconcileCartProposalRows(result.data) || changed;
+            lastPage = Math.max(1, Number(result.last_page) || 1);
+            page++;
+        } while (page <= lastPage);
+        if (changed) saveCart();
+    }
+
+    function proposalRefsPayload(strict = false) {
+        const refs = new Map();
+        Object.values(cart).forEach((entry) => {
+            const references = storedProposalReferences(entry);
+            const stored = entry?.proposal_refs;
+            const storedCount = Array.isArray(stored)
+                ? stored.length
+                : stored && typeof stored === "object"
+                    ? Object.keys(stored).length
+                    : stored == null ? 0 : 1;
+            if (strict && references.length !== storedCount) {
+                throw new Error("El carrito contiene referencias IA antiguas o dañadas; vuelve a aceptar esas propuestas.");
+            }
+            references.forEach((reference) => {
+                const field = reference.field;
+                if (
+                    strict
+                    && field !== null
+                    && !["category", "level", "description", "lifecycle"].includes(field)
+                ) {
+                    throw new Error("Una referencia IA guardada no tiene un campo válido; vuelve a aceptar la propuesta.");
+                }
+                const existing = refs.get(String(reference.proposal_id));
+                if (strict && existing && existing.field !== field) {
+                    throw new Error("El carrito contiene referencias IA incompatibles; retira y acepta de nuevo esas propuestas.");
+                }
+                refs.set(String(reference.proposal_id), {
+                    proposal_id: reference.proposal_id,
+                    ...(field ? { field } : {}),
+                    force: Boolean(existing?.force || reference.force),
+                });
+            });
+        });
+        return [...refs.values()];
+    }
     async function postJson(path, data) {
         return postWithCsrf(`${endpoint}/${path}`, {
             method: "POST",
@@ -1518,11 +2089,317 @@
         });
     }
 
+    const proposalsFileInput = document.querySelector("#dexgrid-proposals-file");
+    document.querySelector("#dexgrid-proposals-open").addEventListener("click", () => {
+        if (!jobInFlight && !previewInFlight) proposalsFileInput.click();
+    });
+    proposalsFileInput.addEventListener("change", async () => {
+        const file = proposalsFileInput.files?.[0];
+        proposalsFileInput.value = "";
+        if (!file) return;
+        if (jobInFlight || previewInFlight) {
+            showAlert("Espera a que termine el trabajo actual antes de importar propuestas.", "warning");
+            return;
+        }
+        if (!file.name.toLowerCase().endsWith(".json") || file.size < 1 || file.size > 8 * 1024 * 1024) {
+            showAlert("El lote debe ser .json y no superar 8 MiB.", "warning");
+            return;
+        }
+        const formData = new FormData();
+        formData.append("file", file);
+        try {
+            const result = await postWithCsrf(`${endpoint}/import-proposals`, {
+                method: "POST",
+                headers: { Accept: "application/json" },
+                body: formData,
+            });
+            await reloadTable();
+            showAlert(
+                `Propuestas recibidas: ${Number(result.created || 0)} nuevas, `
+                + `${Number(result.updated || 0)} actualizadas, `
+                + `${Number(result.dismissed_unchanged || 0)} ya descartadas/aplicadas.`,
+                "success",
+            );
+        } catch (error) {
+            showAlert(error.message, "error");
+        }
+    });
+
+    function cartContainsUntrackedChanges() {
+        return Object.values(cart).some((entry) => !Object.keys(entry.proposal_refs || {}).length);
+    }
+
+    function attachProposalRef(itemId, reference, title = "", action = "update") {
+        const id = String(itemId);
+        const entry = cart[id] || { action, fields: {}, before: {}, title };
+        if (action === "delete") {
+            entry.action = "delete";
+            entry.fields = {};
+        } else if (entry.action !== "delete") {
+            entry.action = "update";
+        }
+        entry.title = String(entry.title || title || "");
+        entry.proposal_refs = entry.proposal_refs || {};
+        entry.proposal_refs[String(reference.proposal_id)] = reference;
+        cart[id] = entry;
+    }
+
+    function queueProposal(row, proposal, options = {}) {
+        if (jobInFlight || previewInFlight) return false;
+        reconcileCartProposalRows([row]);
+        if (cartContainsUntrackedChanges()) {
+            showAlert("Aplica o limpia primero los cambios manuales del carrito.", "warning");
+            return false;
+        }
+        let force = false;
+        if (proposal.stale || proposal.manual_override) {
+            if (!options.allowForce) return false;
+            const reason = proposal.stale
+                ? "La propuesta está desactualizada."
+                : "Existe una curación manual previa.";
+            force = window.confirm(`${reason} ¿Confirmas aceptar esta propuesta individualmente de todos modos?`);
+            if (!force) return false;
+        }
+        const queuedReferences = proposalRefsPayload();
+        if (
+            (force || queuedReferences.some((reference) => reference.force))
+            && queuedReferences.some((reference) => reference.proposal_id !== Number(proposal.id))
+        ) {
+            showAlert("Una propuesta forzada debe aplicarse individualmente; limpia primero las demás propuestas del carrito.", "warning");
+            return false;
+        }
+        const proposalRef = {
+            proposal_id: Number(proposal.id),
+            field: String(proposal.field_name),
+            force,
+        };
+        const itemId = String(row.id);
+        const action = String(proposal.proposed_value);
+        if (proposal.proposal_kind === "field") {
+            if (JSON.stringify(currentValue(row, proposal.field_name)) === JSON.stringify(
+                normalizeValue(proposal.field_name, proposal.proposed_value)
+            )) {
+                showAlert("El valor propuesto ya coincide con el curso.", "info");
+                return false;
+            }
+            if (cart[itemId]?.action === "delete") {
+                showAlert("Quita primero la lápida del carrito para aceptar un campo.", "warning");
+                return false;
+            }
+            setField(row, proposal.field_name, proposal.proposed_value, proposalRef, { save: false, update: false });
+        } else if (action === "publish_ready" || action === "unpublish_expired") {
+            const visibility = action === "publish_ready";
+            if (Boolean(row.is_public) === visibility) {
+                showAlert("La visibilidad ya coincide con la acción propuesta.", "info");
+                return false;
+            }
+            if (cart[itemId]?.action === "delete") {
+                showAlert("Quita primero la lápida del carrito para cambiar la visibilidad.", "warning");
+                return false;
+            }
+            setField(row, "is_public", visibility, proposalRef, { save: false, update: false });
+        } else if (action === "tombstone_closed") {
+            if (cart[itemId] && (cart[itemId].action !== "delete" || Object.keys(cart[itemId].fields || {}).length)) {
+                showAlert("La lápida no se puede combinar con otros cambios del mismo curso.", "warning");
+                return false;
+            }
+            cart[itemId] = {
+                action: "delete",
+                fields: {},
+                before: {},
+                title: String(row.title || ""),
+                proposal_refs: { [String(proposal.id)]: proposalRef },
+            };
+        } else if (action === "replace_retired_cohort") {
+            const oldId = Number(proposal.analysis_context?.replaces_item_id);
+            if (!Number.isInteger(oldId) || oldId < 1 || String(oldId) === itemId) {
+                showAlert("La propuesta de reemplazo no tiene un ID anterior válido.", "error");
+                return false;
+            }
+            if (cart[String(oldId)] && cart[String(oldId)].action !== "delete") {
+                showAlert("El curso anterior ya tiene otros cambios en el carrito.", "warning");
+                return false;
+            }
+            if (
+                Object.keys(cart[String(oldId)]?.proposal_refs || {})
+                    .some((proposalId) => proposalId !== String(proposal.id))
+            ) {
+                showAlert("El curso anterior ya participa en otra propuesta de ciclo de vida.", "warning");
+                return false;
+            }
+            if (Boolean(row.is_public)) {
+                showAlert("La ficha de reemplazo ya está publicada.", "info");
+                return false;
+            }
+            setField(row, "is_public", true, proposalRef, { save: false, update: false });
+            attachProposalRef(oldId, proposalRef, "", "delete");
+        } else {
+            showAlert("Acción de ciclo de vida no admitida.", "error");
+            return false;
+        }
+        if (options.refresh !== false) {
+            saveCart();
+            reloadTable();
+        }
+        return true;
+    }
+
+    async function dismissProposals(proposalIds, tabulatorRow = null) {
+        const ids = [...new Set(proposalIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+        if (!ids.length || jobInFlight || previewInFlight) return;
+        try {
+            const result = await postJson("proposal-dismiss", { proposal_ids: ids });
+            await reloadTable();
+            requestAnimationFrame(() => {
+                if (tabulatorRow?.getElement().isConnected) tabulatorRow.normalizeHeight();
+            });
+            showAlert(`${Number(result.dismissed || 0)} propuesta(s) descartada(s).`, "success");
+        } catch (error) {
+            showAlert(error.message, "error");
+        }
+    }
+
+    async function undoProposal(proposal) {
+        if (jobInFlight || !window.confirm(
+            "Se deshará el lote nativo de DexGrid que aplicó esta propuesta. ¿Continuar?"
+        )) return;
+        setJobBusy(true);
+        try {
+            const queued = await postJson("proposal-undo", { proposal_id: Number(proposal.id) });
+            const result = await pollJob(queued.job_id);
+            if (result?.status !== "complete") {
+                throw new Error("El rollback fue parcial; revisa el historial de DexGrid.");
+            }
+            await postJson("proposal-complete", {
+                mode: "undo",
+                job_id: queued.job_id,
+                proposal_id: Number(proposal.id),
+            });
+            setJobBusy(false);
+            await reloadTable();
+            showAlert("Último lote aplicado deshecho por el rollback nativo de DexGrid.", "success");
+        } catch (error) {
+            const active = await connectToActiveJob();
+            if (active === false) setJobBusy(false);
+            showAlert(error.message, "error");
+        }
+    }
+
+    function selectedProposalRows() {
+        return table.getSelectedRows().map((tabulatorRow) => tabulatorRow.getData());
+    }
+
+    function updateProposalBulkActions(selectedRows = table.getSelectedRows()) {
+        const selectedData = selectedRows.map((row) => row.getData());
+        const actions = document.querySelector("#dexgrid-ai-bulk-actions");
+        actions.hidden = selectedData.length === 0;
+        document.querySelector("#dexgrid-ai-selected-count").textContent =
+            `${selectedData.length} seleccionados · IA:`;
+        const pending = selectedData.flatMap((row) =>
+            (Array.isArray(row.proposals) ? row.proposals : [])
+                .filter((proposal) => proposal.status === "pending")
+        );
+        const blocked = jobInFlight || previewInFlight || selectedData.length === 0;
+        const enabled = {
+            "#dexgrid-ai-accept-fields": pending.some((proposal) => proposal.proposal_kind === "field"),
+            "#dexgrid-ai-publish": pending.some((proposal) =>
+                proposal.proposal_kind === "lifecycle" && proposal.proposed_value === "publish_ready"
+            ),
+            "#dexgrid-ai-tombstone": pending.some((proposal) =>
+                proposal.proposal_kind === "lifecycle" && proposal.proposed_value === "tombstone_closed"
+            ),
+            "#dexgrid-ai-dismiss": pending.length > 0,
+        };
+        Object.entries(enabled).forEach(([selector, hasApplicableProposal]) => {
+            document.querySelector(selector).disabled = blocked || !hasApplicableProposal;
+        });
+    }
+
+    document.querySelector("#dexgrid-ai-accept-fields").addEventListener("click", () => {
+        let queued = 0;
+        let skipped = 0;
+        for (const row of selectedProposalRows()) {
+            for (const proposal of row.proposals || []) {
+                if (proposal.status !== "pending" || proposal.proposal_kind !== "field") continue;
+                if (proposal.stale || proposal.manual_override) {
+                    skipped++;
+                    continue;
+                }
+                if (queueProposal(row, proposal, { allowForce: false, refresh: false })) queued++;
+            }
+        }
+        if (queued) {
+            saveCart();
+            reloadTable();
+        }
+        showAlert(`${queued} propuesta(s) de campo añadida(s) al carrito; ${skipped} excluida(s) por stale/curación manual.`, skipped ? "warning" : "success");
+    });
+
+    document.querySelector("#dexgrid-ai-publish").addEventListener("click", () => {
+        let queued = 0;
+        let skipped = 0;
+        for (const row of selectedProposalRows()) {
+            for (const proposal of row.proposals || []) {
+                if (
+                    proposal.status !== "pending" || proposal.proposal_kind !== "lifecycle"
+                    || proposal.proposed_value !== "publish_ready" || row.is_public
+                ) continue;
+                if (proposal.stale || proposal.manual_override) {
+                    skipped++;
+                    continue;
+                }
+                if (queueProposal(row, proposal, { allowForce: false, refresh: false })) queued++;
+            }
+        }
+        if (queued) {
+            saveCart();
+            reloadTable();
+        }
+        showAlert(`${queued} borrador(es) añadido(s) para publicar; ${skipped} excluido(s) por stale/curación manual.`, skipped ? "warning" : "success");
+    });
+
+    document.querySelector("#dexgrid-ai-tombstone").addEventListener("click", () => {
+        let queued = 0;
+        let skipped = 0;
+        for (const row of selectedProposalRows()) {
+            for (const proposal of row.proposals || []) {
+                if (
+                    proposal.status !== "pending" || proposal.proposal_kind !== "lifecycle"
+                    || proposal.proposed_value !== "tombstone_closed"
+                ) continue;
+                if (proposal.stale || proposal.manual_override) {
+                    skipped++;
+                    continue;
+                }
+                if (queueProposal(row, proposal, { allowForce: false, refresh: false })) queued++;
+            }
+        }
+        if (queued) {
+            saveCart();
+            reloadTable();
+        }
+        showAlert(`${queued} lápida(s) añadida(s) al carrito; ${skipped} excluida(s) por stale/curación manual.`, skipped ? "warning" : "success");
+    });
+
+    document.querySelector("#dexgrid-ai-dismiss").addEventListener("click", () => {
+        const ids = selectedProposalRows().flatMap((row) =>
+            (row.proposals || [])
+                .filter((proposal) => proposal.status === "pending")
+                .map((proposal) => proposal.id)
+        );
+        dismissProposals(ids);
+    });
+
     function setJobBusy(busy) {
         jobInFlight = busy;
         renderCartBar();
+        document.querySelector("#dexgrid-proposals-open").disabled = busy || previewInFlight;
         document.querySelector("#dexgrid-loader-open").disabled = busy;
         document.querySelector("#dexgrid-loader-analyze").disabled = busy;
+        updateProposalBulkActions();
+        document.querySelectorAll(".dexgrid-proposal-actions button").forEach((button) => {
+            button.disabled = busy || previewInFlight;
+        });
         updateLoaderCount();
         const apply = document.querySelector("#dexgrid-apply");
         apply.disabled = busy || !lastPreview || lastPreview.errors > 0 || lastPreview.changed === 0;
@@ -1551,7 +2428,9 @@
         const progressLabel = document.querySelector("#dexgrid-progress-label");
         const dryRunButton = document.querySelector("#dexgrid-dry-run");
         previewInFlight = true;
+        updateProposalBulkActions();
         lastPreview = null;
+        refreshProposalCards();
         progress.hidden = true;
         progress.value = 0;
         progressLabel.textContent = "";
@@ -1594,6 +2473,8 @@
             content.textContent = `Error de validación: ${error.message}`;
         } finally {
             previewInFlight = false;
+            refreshProposalCards();
+            updateProposalBulkActions();
             dryRunButton.textContent = "Simular (Dry-run)";
             renderCartBar();
         }
@@ -1709,9 +2590,12 @@
         button.textContent = "Aplicando lote…";
         setJobBusy(true);
         try {
+            await reconcileCartProposalReferences();
             const submittedChanges = changesPayload();
+            const submittedProposalRefs = proposalRefsPayload(true);
             const queued = await postJson("apply", {
                 changes: submittedChanges,
+                proposal_refs: submittedProposalRefs,
                 preview_hash: lastPreview.preview_hash,
                 request_id: requestId(),
             });
@@ -1720,6 +2604,23 @@
             const failedIds = new Set(
                 (result.errors || []).map((item) => String(item.item_id))
             );
+            let proposalSyncError = "";
+            if (submittedProposalRefs.length) {
+                try {
+                    const completion = await postJson("proposal-complete", {
+                        mode: "apply",
+                        job_id: queued.job_id,
+                        proposal_refs: submittedProposalRefs,
+                    });
+                    if (Number(completion.applied) !== submittedProposalRefs.length) {
+                        proposalSyncError =
+                            `Solo se conciliaron ${Number(completion.applied || 0)} de `
+                            + `${submittedProposalRefs.length} propuestas; revisa los cursos con error.`;
+                    }
+                } catch (error) {
+                    proposalSyncError = error.message;
+                }
+            }
             submittedChanges.forEach((change) => {
                 const id = String(change.item_id);
                 if (!failedIds.has(id)) delete cart[id];
@@ -1728,7 +2629,11 @@
             saveCart();
             await reloadTable();
             document.querySelector("#dexgrid-dry-dialog").close();
-            showAlert(`Lote completado: ${result.applied} aplicados; ${errors} errores.`, errors ? "warning" : "success");
+            showAlert(
+                `Lote completado: ${result.applied} aplicados; ${errors} errores.`
+                + (proposalSyncError ? ` La aplicación terminó, pero no se pudo actualizar el estado de propuestas: ${proposalSyncError}` : ""),
+                errors || proposalSyncError ? "warning" : "success",
+            );
         } catch (error) {
             button.textContent = "Confirmar y aplicar lote";
             const active = await connectToActiveJob();

@@ -59,6 +59,42 @@ repository.
 - CSV/XLSX exports and all bulk changes must preserve the existing validation
   and rollback behavior.
 
+## ProposalBatch v1
+
+Curatorial proposals are staged in the independent
+`dexgrid_ai_proposals` table. Importing or dismissing a proposal does not write
+to Omeka `resource`/`value` rows or Runner `state.sqlite`. The table is created
+idempotently during module installation/upgrade and is also initialized safely
+when the administrative view is opened.
+
+The accepted JSON envelope is
+`{"schema_version":"dexpaths.proposals.v1","batch_id":"…","proposals":[…]}`.
+Imports are limited to 8 MiB, 3,217 course items and 12,868 proposals. Course
+references must resolve to `schema:Course`; categories are read from the
+canonical CustomVocab at runtime and levels are exactly `Principiante`,
+`Intermedio` or `Avanzado`. Dismissed values are remembered by item, field and
+proposed hash and are not reopened by later imports.
+
+Administrators can upload a `.json` file from the DexGrid page (session and
+CSRF protected), or send the batch over HTTPS to
+`POST /admin/dexgrid-api/proposals` using an Omeka API key with administrator
+role and item-level update permission. API credentials are handled by Omeka's
+key-auth mechanism; never embed them in code, batch files or logs.
+
+Proposal actions are added to the normal DexGrid cart. The server verifies the
+base hash, current item state, canonical vocabulary, lifecycle preconditions
+and proposal-to-cart mapping before the existing Dry-run/Apply flow. Stale or
+previously curated fields are excluded from bulk acceptance; only a
+single-proposal confirmation may force them. Catalog writes and undo continue
+through Runner's existing Apply and rollback endpoints. Successful proposals
+retain the previous value and Runner batch ID so undo reverses the complete
+native batch.
+
+Proposal details render evidence and diffs through DOM `textContent` nodes.
+The prior-curation indicator is inferred from retained DexGrid batch history;
+direct edits made outside DexGrid are not recorded by the existing history
+contract and therefore cannot be identified by this indicator.
+
 ## Third-party assets
 
 Tabulator 6.3.1 is included under `asset/vendor/tabulator/`. Its MIT license and
@@ -67,3 +103,13 @@ copyright notice are retained in that directory.
 ## License
 
 The DexGrid module is distributed under the MIT License; see `LICENSE`.
+
+## Current Cursodex workflow
+
+The production UI starts with nine compact filters and a single-line toolbar on wide screens. Custom filters are collapsed until opened; the four AI bulk actions appear only when rows are selected. CSS and JavaScript URLs include the asset `filemtime` to avoid stale frontend bundles.
+
+The `Propuestas IA` column starts at 410 px, is resizable, wraps content and normalizes row height when proposal details open. Before cart confirmation, `dexgrid.js` reloads the pending proposals for cart item IDs and reconciles proposal references. This supports carts restored from older localStorage formats without trusted references; the server still validates each proposal against the change payload.
+
+The HTTPS integration endpoint is `POST /admin/dexgrid-api/proposals`. Its route sets `__KEYAUTH__=true`, `__ADMIN__=false`, and does not set `__API__`, so Omeka key auth runs without the `/admin` login redirect. `ProposalsController` returns JSON directly. The envelope is `schema_version: "dexpaths.proposals.v1"` (`ProposalBatch v1`); pending entries are staged in `dexgrid_ai_proposals` and do not write catalog rows.
+
+`dexpaths` is an external proposal producer in this VPS inventory. Its integration contract uses the CINE-F 17-category rubric, Span-Level Guard, and cohort detection; all route sequencing and `schema:ItemList` publication remain subject to human review. Keep route URLs separate from `/item/{id}` and CleanUrl `/curso/{slug}`.

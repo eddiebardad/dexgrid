@@ -2,6 +2,7 @@
 namespace DexGrid\Service\Controller\Admin;
 
 use DexGrid\Controller\Admin\IndexController;
+use DexGrid\Service\ProposalStore;
 use Interop\Container\ContainerInterface;
 use Laminas\ServiceManager\Factory\FactoryInterface;
 
@@ -22,7 +23,8 @@ class IndexControllerFactory implements FactoryInterface
                 'DEXGRID_QUALITY_CACHE_PATH',
                 $temporaryDirectory . DIRECTORY_SEPARATOR . 'quality-cache.json'
             ),
-            $this->configuredPath($dexgrid, 'temp_dir', 'DEXGRID_TEMP_DIR', $temporaryDirectory)
+            $this->configuredPath($dexgrid, 'temp_dir', 'DEXGRID_TEMP_DIR', $temporaryDirectory),
+            new ProposalStore($services->get('Omeka\Connection'))
         );
     }
 

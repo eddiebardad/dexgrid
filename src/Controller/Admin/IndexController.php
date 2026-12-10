@@ -1,6 +1,7 @@
 <?php
 namespace DexGrid\Controller\Admin;
 
+use DexGrid\Service\ProposalStore;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
 use Laminas\Form\Element\Csrf;
@@ -16,6 +17,8 @@ class IndexController extends AbstractActionController
     private const LOADER_MAX_IDS = 50000;
     private const FILTER_BODY_MAX_BYTES = 1024 * 1024;
     private const FILTER_IDS_MAX_CHARS = 550000;
+    private const PROPOSAL_MAX_BYTES = 8 * 1024 * 1024;
+    private const PROPOSAL_REF_MAX = 12868;
     private const PROPERTY_TERMS = [
         'title' => 'schema:name',
         'title_dc' => 'dcterms:title',
@@ -77,6 +80,7 @@ class IndexController extends AbstractActionController
     ];
 
     private Connection $connection;
+    private ProposalStore $proposalStore;
     private array $schemaPropertyIds = [];
     private array $customVocabularies = [];
     private ?int $resolvedResourceClassId = null;
@@ -88,9 +92,11 @@ class IndexController extends AbstractActionController
         Connection $connection,
         string $socketPath,
         string $qualityCachePath,
-        string $tempDir
+        string $tempDir,
+        ProposalStore $proposalStore
     ) {
         $this->connection = $connection;
+        $this->proposalStore = $proposalStore;
         $this->socketPath = $socketPath;
         $this->qualityCachePath = $qualityCachePath;
         $this->tempDir = $tempDir;
@@ -202,12 +208,27 @@ class IndexController extends AbstractActionController
         if (!$this->authorized()) {
             return $this->forbidden();
         }
+        $rawBody = $this->getRequest()->getContent();
+        if (!is_string($rawBody) || strlen($rawBody) > 4 * 1024 * 1024) {
+            return $this->jsonError(413, 'apply_request_too_large');
+        }
         $request = $this->readPost();
         if ($request === null) {
             return $this->jsonError(400, 'invalid_request');
         }
         if (!$this->validCsrf()) {
             return $this->jsonError(403, 'csrf_token_invalid');
+        }
+        $proposalRefs = $request['proposal_refs'] ?? [];
+        unset($request['proposal_refs']);
+        if ($proposalRefs !== []) {
+            $proposalError = $this->prepareProposalApplication(
+                $proposalRefs,
+                $request['changes'] ?? null
+            );
+            if ($proposalError) {
+                return $proposalError;
+            }
         }
         $identity = $this->identity();
         $name = method_exists($identity, 'getName') ? trim((string) $identity->getName()) : '';
@@ -348,6 +369,235 @@ class IndexController extends AbstractActionController
         }
     }
 
+    public function importProposalsAction()
+    {
+        if (!$this->authorized()) {
+            return $this->forbidden();
+        }
+        if (!$this->getRequest()->isPost()) {
+            return $this->jsonError(405, 'method_not_allowed');
+        }
+        if (!$this->validCsrf()) {
+            return $this->jsonError(403, 'csrf_token_invalid');
+        }
+        $files = $this->getRequest()->getFiles()->toArray();
+        $file = $files['file'] ?? null;
+        if (!is_array($file)) {
+            return $this->jsonError(400, 'proposal_file_required');
+        }
+        $temporaryPath = is_string($file['tmp_name'] ?? null) ? $file['tmp_name'] : '';
+        try {
+            $error = filter_var($file['error'] ?? UPLOAD_ERR_NO_FILE, FILTER_VALIDATE_INT);
+            if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
+                return $this->jsonError(413, 'proposal_batch_size_invalid');
+            }
+            if ($error !== UPLOAD_ERR_OK || $temporaryPath === '' || !is_uploaded_file($temporaryPath)) {
+                return $this->jsonError(400, 'proposal_upload_failed');
+            }
+            if (strtolower(pathinfo((string) ($file['name'] ?? ''), PATHINFO_EXTENSION)) !== 'json') {
+                return $this->jsonError(400, 'proposal_file_must_be_json');
+            }
+            $size = filesize($temporaryPath);
+            if (!is_int($size) || $size < 1 || $size > self::PROPOSAL_MAX_BYTES) {
+                return $this->jsonError(413, 'proposal_batch_size_invalid');
+            }
+            $raw = file_get_contents($temporaryPath);
+            if (!is_string($raw)) {
+                return $this->jsonError(400, 'proposal_file_unreadable');
+            }
+            try {
+                $payload = json_decode($raw, true, 64, JSON_THROW_ON_ERROR);
+            } catch (\JsonException $exception) {
+                return $this->jsonError(400, 'invalid_json');
+            }
+            if (!is_array($payload) || array_is_list($payload)) {
+                return $this->jsonError(400, 'invalid_proposal_batch');
+            }
+            $services = $this->getEvent()->getApplication()->getServiceManager();
+            $acl = $services->get('Omeka\Acl');
+            $entityManager = $services->get('Omeka\EntityManager');
+            $result = $this->proposalStore->importBatch(
+                $payload,
+                static function (int $itemId) use ($acl, $entityManager): bool {
+                    $item = $entityManager->find('Omeka\Entity\Item', $itemId);
+                    return $item !== null && $acl->userIsAllowed($item, 'update');
+                }
+            );
+            return new JsonModel(['status' => 'accepted'] + $result);
+        } catch (\DomainException $exception) {
+            return $this->jsonError(403, 'proposal_item_edit_forbidden');
+        } catch (\InvalidArgumentException $exception) {
+            return $this->jsonError(400, $exception->getMessage());
+        } catch (\Throwable $exception) {
+            error_log('DexGrid proposal import failed: ' . get_class($exception));
+            return $this->jsonError(500, 'proposal_import_failed');
+        } finally {
+            if ($temporaryPath !== '' && is_uploaded_file($temporaryPath) && is_file($temporaryPath)) {
+                if (!unlink($temporaryPath)) {
+                    error_log('DexGrid proposal upload cleanup failed.');
+                }
+            }
+        }
+    }
+
+    public function proposalDismissAction()
+    {
+        if (!$this->authorized()) {
+            return $this->forbidden();
+        }
+        if (!$this->getRequest()->isPost()) {
+            return $this->jsonError(405, 'method_not_allowed');
+        }
+        if (!$this->validCsrf()) {
+            return $this->jsonError(403, 'csrf_token_invalid');
+        }
+        if (strlen((string) $this->getRequest()->getContent()) > self::FILTER_BODY_MAX_BYTES) {
+            return $this->jsonError(413, 'proposal_action_too_large');
+        }
+        $request = $this->readPost();
+        if (!is_array($request) || !is_array($request['proposal_ids'] ?? null)) {
+            return $this->jsonError(400, 'invalid_proposal_request');
+        }
+        try {
+            $dismissed = $this->proposalStore->dismiss($request['proposal_ids']);
+            return new JsonModel(['dismissed' => $dismissed]);
+        } catch (\InvalidArgumentException $exception) {
+            return $this->jsonError(400, 'invalid_proposal_request');
+        } catch (\Throwable $exception) {
+            error_log('DexGrid proposal dismissal failed: ' . get_class($exception));
+            return $this->jsonError(500, 'proposal_dismissal_failed');
+        }
+    }
+
+    public function proposalCompleteAction()
+    {
+        if (!$this->authorized()) {
+            return $this->forbidden();
+        }
+        if (!$this->getRequest()->isPost()) {
+            return $this->jsonError(405, 'method_not_allowed');
+        }
+        if (!$this->validCsrf()) {
+            return $this->jsonError(403, 'csrf_token_invalid');
+        }
+        if (strlen((string) $this->getRequest()->getContent()) > self::FILTER_BODY_MAX_BYTES) {
+            return $this->jsonError(413, 'proposal_action_too_large');
+        }
+        $request = $this->readPost();
+        if (!is_array($request) || !is_string($request['mode'] ?? null)) {
+            return $this->jsonError(400, 'invalid_proposal_request');
+        }
+        if ($request['mode'] === 'undo') {
+            return $this->completeProposalUndo($request);
+        }
+        if ($request['mode'] !== 'apply' || !is_array($request['proposal_refs'] ?? null)) {
+            return $this->jsonError(400, 'invalid_proposal_request');
+        }
+        $jobId = $request['job_id'] ?? null;
+        if (!is_string($jobId) || !preg_match('/\A[a-f0-9]{32}\z/', $jobId)) {
+            return $this->jsonError(400, 'invalid_job_id');
+        }
+        try {
+            $job = $this->callRunner('/dexgrid/jobs/' . $jobId, null, 200);
+            if (
+                !$job instanceof JsonModel
+                || $this->getResponse()->getStatusCode() !== 200
+                || $job->getVariable('type') !== 'dexgrid_apply'
+                || $job->getVariable('status') !== 'done'
+            ) {
+                return $this->jsonError(409, 'proposal_apply_job_not_complete');
+            }
+            $result = $job->getVariable('result');
+            $batchId = is_array($result) ? ($result['batch_id'] ?? null) : null;
+            if (!is_string($batchId) || !preg_match('/\Abatch_[0-9]{8}_[0-9]{6}_[a-f0-9]{32}\z/', $batchId)) {
+                return $this->jsonError(409, 'proposal_apply_batch_unavailable');
+            }
+            $batchResponse = $this->callRunner('/dexgrid/batches', null, 200);
+            $batch = $this->findRunnerBatch($batchResponse, $batchId);
+            if ($batch === null) {
+                return $this->jsonError(503, 'proposal_apply_batch_unavailable');
+            }
+            $refs = $this->normalizeProposalRefs($request['proposal_refs']);
+            $proposalsById = $this->proposalStore->findMany(array_column($refs, 'proposal_id'));
+            $proposals = array_values(array_filter(
+                $proposalsById,
+                static fn ($proposal) => $proposal['status'] === 'pending'
+            ));
+            $currentValues = $this->readCurrentProposalValues($proposals);
+            $applied = 0;
+            foreach ($refs as $ref) {
+                $proposal = $proposalsById[$ref['proposal_id']] ?? null;
+                if ($proposal && !$this->proposalReferenceMatches($ref, $proposal)) {
+                    return $this->jsonError(400, 'invalid_proposal_request');
+                }
+                if (
+                    !$proposal || $proposal['status'] !== 'pending'
+                    || !$this->proposalAppliedInBatch($proposal, $batch['changes'] ?? [])
+                    || !$this->proposalMatchesCurrentValue($proposal, $currentValues)
+                ) {
+                    continue;
+                }
+                $this->proposalStore->markApplied(
+                    (int) $proposal['id'],
+                    $proposal['previous_applied_value'],
+                    $batchId
+                );
+                $applied++;
+            }
+            return new JsonModel(['applied' => $applied, 'batch_id' => $batchId]);
+        } catch (\InvalidArgumentException $exception) {
+            return $this->jsonError(400, 'invalid_proposal_request');
+        } catch (\Throwable $exception) {
+            error_log('DexGrid proposal completion failed: ' . get_class($exception));
+            return $this->jsonError(500, 'proposal_completion_failed');
+        }
+    }
+
+    public function proposalUndoAction()
+    {
+        if (!$this->authorized()) {
+            return $this->forbidden();
+        }
+        if (!$this->getRequest()->isPost()) {
+            return $this->jsonError(405, 'method_not_allowed');
+        }
+        if (!$this->validCsrf()) {
+            return $this->jsonError(403, 'csrf_token_invalid');
+        }
+        if (strlen((string) $this->getRequest()->getContent()) > self::FILTER_BODY_MAX_BYTES) {
+            return $this->jsonError(413, 'proposal_action_too_large');
+        }
+        $request = $this->readPost();
+        if (!is_array($request)) {
+            return $this->jsonError(400, 'invalid_proposal_request');
+        }
+        $proposalId = filter_var($request['proposal_id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$proposalId || $proposalId < 1) {
+            return $this->jsonError(400, 'invalid_proposal_id');
+        }
+        $proposal = $this->proposalStore->find($proposalId);
+        if (
+            !$proposal || $proposal['status'] !== 'applied'
+            || !is_string($proposal['apply_group_id'])
+            || !preg_match('/\Abatch_[0-9]{8}_[0-9]{6}_[a-f0-9]{32}\z/', $proposal['apply_group_id'])
+        ) {
+            return $this->jsonError(409, 'proposal_undo_unavailable');
+        }
+        $queued = $this->callRunner('/dexgrid/rollback', [
+            'batch_id' => $proposal['apply_group_id'],
+            'force' => false,
+            'request_id' => bin2hex(random_bytes(16)),
+        ], 202);
+        if (!$queued instanceof JsonModel || $this->getResponse()->getStatusCode() !== 202) {
+            return $queued;
+        }
+        return new JsonModel([
+            'job_id' => $queued->getVariable('job_id'),
+            'status' => $queued->getVariable('status'),
+            'proposal_id' => $proposalId,
+        ]);
+    }
+
     public function exportAction()
     {
         if (!$this->authorized()) {
@@ -382,6 +632,480 @@ class IndexController extends AbstractActionController
             error_log('DexGrid export failed: ' . $exception->getMessage());
             return $this->jsonError(500, 'export_unavailable');
         }
+    }
+
+    private function prepareProposalApplication($rawRefs, $rawChanges): ?JsonModel
+    {
+        try {
+            $refs = $this->normalizeProposalRefs($rawRefs);
+            if (!$refs || !is_array($rawChanges) || !array_is_list($rawChanges)) {
+                return $this->jsonError(400, 'invalid_proposal_request');
+            }
+            if (count($refs) > self::PROPOSAL_REF_MAX) {
+                return $this->jsonError(400, 'too_many_proposal_references');
+            }
+            $proposalsById = $this->proposalStore->findMany(array_column($refs, 'proposal_id'));
+            $proposals = [];
+            $itemIds = [];
+            $preparedValues = [];
+            foreach ($refs as $ref) {
+                $proposal = $proposalsById[$ref['proposal_id']] ?? null;
+                if (!$proposal || $proposal['status'] !== 'pending') {
+                    return $this->jsonError(409, 'proposal_no_longer_pending');
+                }
+                if (!$this->proposalReferenceMatches($ref, $proposal)) {
+                    return $this->jsonError(400, 'invalid_proposal_request');
+                }
+                $proposal['force'] = $ref['force'];
+                $proposals[] = $proposal;
+                $itemIds[] = (int) $proposal['item_id'];
+            }
+            $currentValues = $this->readCurrentProposalValues($proposals);
+            $manualOverrides = $this->manualOverrideFields(array_values(array_unique($itemIds)));
+            $expected = [];
+            foreach ($proposals as $proposal) {
+                $itemId = (int) $proposal['item_id'];
+                $field = $this->proposalFieldName($proposal);
+                $current = $currentValues[$itemId][$field] ?? null;
+                if ($current === null) {
+                    return $this->jsonError(409, 'proposal_item_unavailable');
+                }
+                if (
+                    $proposal['proposal_kind'] === 'field'
+                    && hash_equals((string) $proposal['proposed_hash'], ProposalStore::normHash($current))
+                ) {
+                    $this->proposalStore->markResolved((int) $proposal['id']);
+                    return $this->jsonError(409, 'proposal_already_current');
+                }
+                $stale = ProposalStore::isStale($proposal, $current);
+                $manual = in_array(
+                    $field,
+                    $manualOverrides[$itemId] ?? [],
+                    true
+                ) || ($field === 'lifecycle'
+                    && in_array('is_public', $manualOverrides[$itemId] ?? [], true));
+                if (($stale || $manual) && !$proposal['force']) {
+                    return $this->jsonError(
+                        409,
+                        $stale ? 'proposal_stale_requires_individual_confirmation'
+                            : 'proposal_manual_override_requires_individual_confirmation'
+                    );
+                }
+                if ($proposal['force'] && count($proposals) !== 1) {
+                    return $this->jsonError(400, 'force_requires_single_proposal');
+                }
+
+                if ($proposal['proposal_kind'] === 'field') {
+                    $this->expectProposalChange(
+                        $expected,
+                        $itemId,
+                        'update',
+                        [(string) $proposal['field_name'] => (string) $proposal['proposed_value']]
+                    );
+                } else {
+                    $error = $this->expectLifecycleChange($proposal, $expected, $currentValues);
+                    if ($error) {
+                        return $error;
+                    }
+                }
+                $preparedValues[(int) $proposal['id']] = $current;
+            }
+            if (!$this->changesMatchExpected($rawChanges, $expected)) {
+                return $this->jsonError(400, 'proposal_changes_do_not_match');
+            }
+            foreach ($preparedValues as $proposalId => $currentValue) {
+                $this->proposalStore->markPrepared($proposalId, $currentValue);
+            }
+            return null;
+        } catch (\InvalidArgumentException $exception) {
+            return $this->jsonError(400, 'invalid_proposal_request');
+        } catch (\Throwable $exception) {
+            error_log('DexGrid proposal preflight failed: ' . get_class($exception));
+            return $this->jsonError(503, 'proposal_preflight_unavailable');
+        }
+    }
+
+    private function normalizeProposalRefs($rawRefs): array
+    {
+        if (!is_array($rawRefs) || !array_is_list($rawRefs) || count($rawRefs) > self::PROPOSAL_REF_MAX) {
+            throw new \InvalidArgumentException('Invalid proposal references.');
+        }
+        $refs = [];
+        $seen = [];
+        foreach ($rawRefs as $ref) {
+            if (
+                !is_array($ref) || array_is_list($ref)
+                || array_diff(array_keys($ref), ['proposal_id', 'force', 'field'])
+            ) {
+                throw new \InvalidArgumentException('Invalid proposal reference.');
+            }
+            $proposalId = $ref['proposal_id'] ?? null;
+            $force = $ref['force'] ?? false;
+            if (is_string($proposalId) && preg_match('/\A[1-9][0-9]*\z/', $proposalId)) {
+                $proposalId = filter_var($proposalId, FILTER_VALIDATE_INT);
+            }
+            $field = $ref['field'] ?? null;
+            if (is_string($field)) {
+                $field = trim($field);
+                if ($field === '') {
+                    $field = null;
+                }
+            }
+            if (
+                !is_int($proposalId) || $proposalId < 1 || !is_bool($force)
+                || ($field !== null && (!is_string($field)
+                    || !in_array($field, ['category', 'level', 'description', 'lifecycle', 'is_public'], true)))
+                || isset($seen[$proposalId])
+            ) {
+                throw new \InvalidArgumentException('Invalid proposal reference.');
+            }
+            $seen[$proposalId] = true;
+            $normalized = ['proposal_id' => $proposalId, 'force' => $force];
+            if ($field !== null) {
+                $normalized['field'] = $field;
+            }
+            $refs[] = $normalized;
+        }
+        return $refs;
+    }
+
+    private function proposalReferenceMatches(array $reference, array $proposal): bool
+    {
+        $referenceField = $reference['field'] ?? null;
+        if ($referenceField === null || $referenceField === '') {
+            return true;
+        }
+        if (($proposal['proposal_kind'] ?? null) === 'lifecycle') {
+            return in_array($referenceField, ['lifecycle', 'is_public'], true)
+                && in_array((string) ($proposal['field_name'] ?? ''), ['', 'lifecycle', 'is_public'], true);
+        }
+        return $referenceField === (string) ($proposal['field_name'] ?? '');
+    }
+
+    private function proposalFieldName(array $proposal): string
+    {
+        return ($proposal['proposal_kind'] ?? null) === 'lifecycle'
+            ? 'lifecycle'
+            : (string) ($proposal['field_name'] ?? '');
+    }
+
+    private function expectProposalChange(array &$expected, int $itemId, string $action, array $fields): void
+    {
+        if (!isset($expected[$itemId])) {
+            $expected[$itemId] = ['action' => $action, 'fields' => []];
+        }
+        if ($expected[$itemId]['action'] !== $action) {
+            throw new \InvalidArgumentException('Conflicting proposal actions.');
+        }
+        foreach ($fields as $field => $value) {
+            if (array_key_exists($field, $expected[$itemId]['fields'])) {
+                throw new \InvalidArgumentException('Conflicting proposal fields.');
+            }
+            $expected[$itemId]['fields'][$field] = $value;
+        }
+    }
+
+    private function expectLifecycleChange(
+        array $proposal,
+        array &$expected,
+        array $currentValues
+    ): ?JsonModel {
+        $action = (string) $proposal['proposed_value'];
+        $itemId = (int) $proposal['item_id'];
+        $context = ProposalStore::decodeJsonField(
+            (string) $proposal['analysis_context_json'],
+            'analysis_context_json'
+        );
+        $expiration = $context['expiration_date'] ?? null;
+        $expired = is_string($expiration) && $expiration < gmdate('Y-m-d');
+        if (in_array($action, ['publish_ready', 'replace_retired_cohort'], true)) {
+            $category = $currentValues[$itemId]['category'] ?? null;
+            $canonicalCategories = $this->vocabularyData()['vocabularies']['category']['terms'] ?? [];
+            if (!is_string($category) || !in_array($category, $canonicalCategories, true)) {
+                return $this->jsonError(409, 'proposal_publish_requires_canonical_category');
+            }
+            if (($context['enrollment_open'] ?? null) === false || $expired) {
+                return $this->jsonError(409, 'proposal_publish_course_is_closed_or_expired');
+            }
+            $this->expectProposalChange($expected, $itemId, 'update', ['is_public' => true]);
+            if ($action === 'replace_retired_cohort') {
+                $replacedItemId = $context['replaces_item_id'] ?? null;
+                if (
+                    !is_int($replacedItemId) || $replacedItemId < 1
+                    || ($currentValues[$replacedItemId]['lifecycle'] ?? null) !== 'public'
+                ) {
+                    return $this->jsonError(409, 'proposal_replacement_item_unavailable');
+                }
+                $this->expectProposalChange($expected, $replacedItemId, 'delete', []);
+            }
+            return null;
+        }
+        if ($action === 'unpublish_expired') {
+            if (!$expired) {
+                return $this->jsonError(409, 'proposal_unpublish_requires_expired_date');
+            }
+            $this->expectProposalChange($expected, $itemId, 'update', ['is_public' => false]);
+            return null;
+        }
+        if ($action === 'tombstone_closed') {
+            if (($context['enrollment_open'] ?? null) !== false && !$expired) {
+                return $this->jsonError(409, 'proposal_tombstone_requires_closed_course');
+            }
+            $this->expectProposalChange($expected, $itemId, 'delete', []);
+            return null;
+        }
+        return $this->jsonError(400, 'unsupported_proposal_lifecycle');
+    }
+
+    private function changesMatchExpected($rawChanges, array $expected): bool
+    {
+        $actual = [];
+        foreach ($rawChanges as $change) {
+            if (!is_array($change)) {
+                return false;
+            }
+            $itemId = $change['item_id'] ?? null;
+            if (is_string($itemId) && preg_match('/\A[1-9][0-9]*\z/', $itemId)) {
+                $itemId = filter_var($itemId, FILTER_VALIDATE_INT);
+            }
+            if (!is_int($itemId) || $itemId < 1 || isset($actual[$itemId])) {
+                return false;
+            }
+            $fields = $change['fields'] ?? [];
+            if ($fields instanceof \stdClass) {
+                $fields = get_object_vars($fields);
+            }
+            if (!is_array($fields)) {
+                return false;
+            }
+            $actual[$itemId] = [
+                'action' => $change['action'] ?? 'update',
+                'fields' => $fields,
+            ];
+        }
+        ksort($actual);
+        ksort($expected);
+        if (array_keys($actual) !== array_keys($expected)) {
+            return false;
+        }
+        foreach ($expected as $itemId => $change) {
+            $actualFields = $actual[$itemId]['fields'] ?? [];
+            $expectedFields = $change['fields'];
+            ksort($actualFields);
+            ksort($expectedFields);
+            if (
+                ($actual[$itemId]['action'] ?? null) !== $change['action']
+                || $actualFields !== $expectedFields
+            ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private function integerParameters(array $values, string $prefix): array
+    {
+        if (
+            count($values) > self::LOADER_MAX_IDS
+            || !preg_match('/\A[a-z][a-z0-9_]*\z/', $prefix)
+        ) {
+            throw new \InvalidArgumentException('Invalid integer parameter set.');
+        }
+        $placeholders = [];
+        $params = [];
+        $types = [];
+        foreach (array_values($values) as $index => $value) {
+            $id = filter_var($value, FILTER_VALIDATE_INT);
+            if ($id === false || $id < 1) {
+                throw new \InvalidArgumentException('Invalid integer parameter value.');
+            }
+            $key = $prefix . '_' . $index;
+            $placeholders[] = ':' . $key;
+            $params[$key] = $id;
+            $types[$key] = ParameterType::INTEGER;
+        }
+        return [$placeholders, $params, $types];
+    }
+
+    private function readCurrentProposalValues(array $proposals): array
+    {
+        $itemIds = [];
+        foreach ($proposals as $proposal) {
+            $itemIds[] = (int) $proposal['item_id'];
+            if ($proposal['proposal_kind'] === 'lifecycle' && $proposal['proposed_value'] === 'replace_retired_cohort') {
+                $context = ProposalStore::decodeJsonField(
+                    (string) $proposal['analysis_context_json'],
+                    'analysis_context_json'
+                );
+                $oldId = $context['replaces_item_id'] ?? null;
+                if (is_int($oldId) && $oldId > 0) {
+                    $itemIds[] = $oldId;
+                }
+            }
+        }
+        $itemIds = array_values(array_unique(array_filter($itemIds, static fn ($id) => $id > 0)));
+        if (!$itemIds) {
+            return [];
+        }
+        [$placeholders, $params, $types] = $this->integerParameters($itemIds, 'proposal_current_item');
+        $select = [
+            'r.id',
+            'r.is_public',
+            $this->valueExpression([$this->propertyId('category')]) . ' AS category',
+            $this->valueExpression([$this->propertyId('level')]) . ' AS level',
+            $this->valueExpression([
+                $this->propertyId('description'),
+                $this->propertyId('description_dc'),
+            ]) . ' AS description',
+        ];
+        $params['item_type'] = 'Omeka\\Entity\\Item';
+        $params['resource_class_id'] = $this->resourceClassId();
+        $types['item_type'] = ParameterType::STRING;
+        $types['resource_class_id'] = ParameterType::INTEGER;
+        $rows = $this->connection->executeQuery(
+            'SELECT ' . implode(', ', $select) . ' FROM resource r '
+            . 'WHERE r.resource_type=:item_type AND r.resource_class_id=:resource_class_id '
+            . 'AND r.id IN (' . implode(', ', $placeholders) . ')',
+            $params,
+            $types
+        )->fetchAllAssociative();
+        $currentValues = [];
+        foreach ($rows as $row) {
+            $itemId = (int) $row['id'];
+            $currentValues[$itemId] = [
+                'lifecycle' => (bool) $row['is_public'] ? 'public' : 'private',
+                'category' => (string) $row['category'],
+                'level' => (string) $row['level'],
+                'description' => (string) $row['description'],
+            ];
+        }
+        return $currentValues;
+    }
+
+    private function proposalAppliedInBatch(array $proposal, array $changes): bool
+    {
+        $itemId = (int) $proposal['item_id'];
+        $action = (string) $proposal['proposed_value'];
+        $rowFor = static function (int $id) use ($changes): ?array {
+            foreach ($changes as $change) {
+                if (is_array($change) && (int) ($change['item_id'] ?? 0) === $id) {
+                    return $change;
+                }
+            }
+            return null;
+        };
+        $row = $rowFor($itemId);
+        if ($proposal['proposal_kind'] === 'field') {
+            return is_array($row)
+                && !empty($row['applied'])
+                && ($row['action'] ?? null) === 'update'
+                && in_array($proposal['field_name'], $row['fields'] ?? [], true);
+        }
+        if ($action === 'tombstone_closed') {
+            return is_array($row) && !empty($row['applied']) && ($row['action'] ?? null) === 'delete';
+        }
+        if (in_array($action, ['publish_ready', 'unpublish_expired'], true)) {
+            return is_array($row)
+                && !empty($row['applied'])
+                && ($row['action'] ?? null) === 'update'
+                && in_array('is_public', $row['fields'] ?? [], true);
+        }
+        if ($action === 'replace_retired_cohort') {
+            $context = ProposalStore::decodeJsonField(
+                (string) $proposal['analysis_context_json'],
+                'analysis_context_json'
+            );
+            $oldId = $context['replaces_item_id'] ?? null;
+            $oldRow = is_int($oldId) ? $rowFor($oldId) : null;
+            return is_array($row)
+                && !empty($row['applied'])
+                && ($row['action'] ?? null) === 'update'
+                && in_array('is_public', $row['fields'] ?? [], true)
+                && is_array($oldRow)
+                && !empty($oldRow['applied'])
+                && ($oldRow['action'] ?? null) === 'delete';
+        }
+        return false;
+    }
+
+    private function proposalMatchesCurrentValue(array $proposal, array $currentValues): bool
+    {
+        $current = $currentValues[(int) $proposal['item_id']] ?? null;
+        if ($proposal['proposal_kind'] === 'field') {
+            $fieldValue = $current[$proposal['field_name']] ?? null;
+            return $fieldValue !== null
+                && hash_equals((string) $proposal['proposed_hash'], ProposalStore::normHash($fieldValue));
+        }
+        $action = (string) $proposal['proposed_value'];
+        $itemId = (int) $proposal['item_id'];
+        if ($action === 'publish_ready') {
+            return ($current['lifecycle'] ?? null) === 'public';
+        }
+        if ($action === 'unpublish_expired') {
+            return ($current['lifecycle'] ?? null) === 'private';
+        }
+        if ($action === 'tombstone_closed') {
+            return $current === null;
+        }
+        if ($action === 'replace_retired_cohort') {
+            $context = ProposalStore::decodeJsonField(
+                (string) $proposal['analysis_context_json'],
+                'analysis_context_json'
+            );
+            $oldId = $context['replaces_item_id'] ?? null;
+            return ($current['lifecycle'] ?? null) === 'public'
+                && is_int($oldId)
+                && !isset($currentValues[$oldId]);
+        }
+        return false;
+    }
+
+    private function findRunnerBatch($response, string $batchId): ?array
+    {
+        if (
+            !$response instanceof JsonModel
+            || $this->getResponse()->getStatusCode() !== 200
+            || !is_array($response->getVariable('batches'))
+        ) {
+            return null;
+        }
+        foreach ($response->getVariable('batches') as $batch) {
+            if (is_array($batch) && ($batch['batch_id'] ?? null) === $batchId) {
+                return $batch;
+            }
+        }
+        return null;
+    }
+
+    private function completeProposalUndo(array $request): JsonModel
+    {
+        $proposalId = filter_var($request['proposal_id'] ?? null, FILTER_VALIDATE_INT);
+        $jobId = $request['job_id'] ?? null;
+        if (
+            !$proposalId || $proposalId < 1 || !is_string($jobId)
+            || !preg_match('/\A[a-f0-9]{32}\z/', $jobId)
+        ) {
+            return $this->jsonError(400, 'invalid_proposal_undo_request');
+        }
+        $proposal = $this->proposalStore->find($proposalId);
+        if (!$proposal || $proposal['status'] !== 'applied' || !is_string($proposal['apply_group_id'])) {
+            return $this->jsonError(409, 'proposal_undo_unavailable');
+        }
+        $job = $this->callRunner('/dexgrid/jobs/' . $jobId, null, 200);
+        $result = $job instanceof JsonModel ? $job->getVariable('result') : null;
+        if (
+            !$job instanceof JsonModel
+            || $this->getResponse()->getStatusCode() !== 200
+            || $job->getVariable('type') !== 'dexgrid_rollback'
+            || $job->getVariable('status') !== 'done'
+            || !is_array($result)
+            || ($result['batch_id'] ?? null) !== $proposal['apply_group_id']
+            || ($result['status'] ?? null) !== 'complete'
+        ) {
+            return $this->jsonError(409, 'proposal_undo_incomplete');
+        }
+        $dismissed = $this->proposalStore->markGroupUndone($proposal['apply_group_id']);
+        return new JsonModel(['dismissed' => $dismissed, 'apply_group_id' => $proposal['apply_group_id']]);
     }
 
     private function runnerPost(string $path, int $successStatus)
@@ -957,6 +1681,8 @@ class IndexController extends AbstractActionController
     private function queryItems(array $query): array
     {
         $this->resolveRequiredMappings();
+        $this->proposalStore->ensureSchema();
+        $pendingProposalCount = $this->pendingProposalCourseCount();
         $page = filter_var($query['page'] ?? 1, FILTER_VALIDATE_INT);
         $perPage = filter_var($query['per_page'] ?? 50, FILTER_VALIDATE_INT);
         if (!$page || $page < 1 || !in_array($perPage, [50, 100, 250], true)) {
@@ -964,7 +1690,13 @@ class IndexController extends AbstractActionController
         }
         $plan = $this->buildQueryPlan($query);
         if ($plan['empty_cart']) {
-            return ['data' => [], 'last_page' => 1, 'last_row' => 0, 'total' => 0, 'quality' => []];
+            return [
+                'data' => [],
+                'last_page' => 1,
+                'last_row' => 0,
+                'total' => 0,
+                'quality' => ['pending_proposals' => $pendingProposalCount],
+            ];
         }
         $qualitySql = $this->qualityConditions();
         $statsSql = [];
@@ -981,7 +1713,7 @@ class IndexController extends AbstractActionController
             ]
         );
         $hasDropdownFilters = false;
-        foreach (['category', 'provider', 'level', 'credential', 'language', 'visibility'] as $filter) {
+        foreach (['category', 'provider', 'level', 'credential', 'language', 'visibility', 'proposal_filter'] as $filter) {
             if ($this->queryString($query, $filter, 190) !== '') {
                 $hasDropdownFilters = true;
                 break;
@@ -992,6 +1724,7 @@ class IndexController extends AbstractActionController
             && $this->queryString($query, 'search', 160) === ''
             && $this->queryString($query, 'only_cart', 1) !== '1'
             && $this->queryString($query, 'changed_only', 1) === ''
+            && $this->queryString($query, 'proposal_filter', 40) === ''
             && $this->queryString($query, 'filters_json', 12000) === '';
         $qualityCountKey = $quality === '' || $quality === 'all' ? 'total' : $quality;
         $total = $canUseQualityTotal
@@ -1002,15 +1735,32 @@ class IndexController extends AbstractActionController
                 $plan['types']
             )->fetchOne();
         $pageRows = $this->fetchResourceRows($plan, $perPage, ($page - 1) * $perPage);
-        $items = $this->hydrateItems($pageRows);
+        $items = $this->attachProposals($this->hydrateItems($pageRows));
         return [
             'data' => $items,
             'last_page' => max(1, (int) ceil($total / $perPage)),
             'last_row' => $total,
             'total' => $total,
             'quality' => ['total' => (int) ($stats['total'] ?? 0)]
-                + array_map('intval', array_intersect_key($stats, $qualitySql)),
+                + array_map('intval', array_intersect_key($stats, $qualitySql))
+                + ['pending_proposals' => $pendingProposalCount],
         ];
+    }
+
+    private function pendingProposalCourseCount(): int
+    {
+        return (int) $this->connection->executeQuery(
+            'SELECT COUNT(DISTINCT p.item_id) FROM dexgrid_ai_proposals p '
+            . 'INNER JOIN resource r ON r.id=p.item_id '
+            . 'WHERE p.status=:status AND r.resource_type=:item_type '
+            . 'AND r.resource_class_id=:resource_class_id',
+            [
+                'status' => 'pending',
+                'item_type' => 'Omeka\\Entity\\Item',
+                'resource_class_id' => $this->resourceClassId(),
+            ],
+            ['resource_class_id' => ParameterType::INTEGER]
+        )->fetchOne();
     }
 
     private function buildQueryPlan(array $query): array
@@ -1088,6 +1838,33 @@ class IndexController extends AbstractActionController
             $where[] = 'r.is_public = :visibility';
             $params['visibility'] = $visibility === 'public' ? 1 : 0;
             $types['visibility'] = ParameterType::INTEGER;
+        }
+
+        $proposalFilter = $this->queryString($query, 'proposal_filter', 40);
+        if ($proposalFilter !== '') {
+            $proposalConditions = [
+                'all' => "p.status='pending'",
+                'confidence_high' => "p.status='pending' AND p.confidence='alta'",
+                'fill_empty' => "p.status='pending' AND p.proposal_kind='field' "
+                    . "AND p.field_name IN ('category','level','description') "
+                    . "AND TRIM(COALESCE(p.current_value,''))=''",
+                'reclassify' => "p.status='pending' AND p.proposal_kind='field' "
+                    . "AND p.field_name='category' AND TRIM(COALESCE(p.current_value,''))<>''",
+                'promo_trim' => "p.status='pending' AND p.proposal_kind='field' "
+                    . "AND p.field_name='description' "
+                    . "AND CHAR_LENGTH(p.proposed_value)<CHAR_LENGTH(COALESCE(p.current_value,''))",
+                'ready_to_publish' => "p.status='pending' AND p.proposal_kind='lifecycle' "
+                    . "AND p.proposed_value='publish_ready'",
+                'closed_expired' => "p.status='pending' AND p.proposal_kind='lifecycle' "
+                    . "AND p.proposed_value IN ('tombstone_closed','unpublish_expired')",
+                'replacement' => "p.status='pending' AND p.proposal_kind='lifecycle' "
+                    . "AND p.proposed_value='replace_retired_cohort'",
+            ];
+            if (!isset($proposalConditions[$proposalFilter])) {
+                throw new \InvalidArgumentException('Invalid proposal filter.');
+            }
+            $where[] = 'EXISTS (SELECT 1 FROM dexgrid_ai_proposals p '
+                . 'WHERE p.item_id=r.id AND ' . $proposalConditions[$proposalFilter] . ')';
         }
 
         $search = trim($this->queryString($query, 'search', 160));
@@ -2200,6 +2977,110 @@ class IndexController extends AbstractActionController
             ];
         }
         return $result;
+    }
+
+    private function attachProposals(array $items): array
+    {
+        if (!$items) {
+            return $items;
+        }
+        $ids = array_column($items, 'id');
+        $proposals = $this->proposalStore->forItems($ids);
+        if (!$proposals) {
+            return $items;
+        }
+        $pending = array_filter($proposals, static fn ($proposal) => $proposal['status'] === 'pending');
+        $manualOverrides = $pending ? $this->manualOverrideFields($ids) : [];
+        $itemsById = [];
+        foreach ($items as $index => $item) {
+            $itemsById[(int) $item['id']] = $index;
+            $items[$index]['proposals'] = [];
+        }
+
+        foreach ($proposals as $proposal) {
+            $itemId = (int) $proposal['item_id'];
+            if (!isset($itemsById[$itemId])) {
+                continue;
+            }
+            $index = $itemsById[$itemId];
+            $field = (string) $proposal['field_name'];
+            $currentValue = $this->proposalCurrentValue($items[$index], $field);
+            if (
+                $proposal['status'] === 'pending'
+                && $proposal['proposal_kind'] === 'field'
+                && hash_equals((string) $proposal['proposed_hash'], ProposalStore::normHash($currentValue))
+            ) {
+                $this->proposalStore->markResolved((int) $proposal['id']);
+                $proposal['status'] = 'applied';
+                $proposal['previous_applied_value'] = null;
+                $proposal['apply_group_id'] = null;
+            }
+            $proposal['stale'] = $proposal['status'] === 'pending'
+                && ProposalStore::isStale($proposal, $currentValue);
+            $proposal['manual_override'] = in_array(
+                $field,
+                $manualOverrides[$itemId] ?? [],
+                true
+            ) || ($field === 'lifecycle' && in_array('is_public', $manualOverrides[$itemId] ?? [], true));
+            $proposal['diff_ops'] = ProposalStore::decodeJsonField(
+                (string) $proposal['diff_ops_json'],
+                'diff_ops_json'
+            );
+            $proposal['analysis_context'] = ProposalStore::decodeJsonField(
+                (string) $proposal['analysis_context_json'],
+                'analysis_context_json'
+            );
+            unset($proposal['diff_ops_json'], $proposal['analysis_context_json']);
+            $proposal['current_value_now'] = $currentValue;
+            $items[$index]['proposals'][] = $proposal;
+        }
+        return $items;
+    }
+
+    private function manualOverrideFields(array $itemIds): array
+    {
+        $response = $this->callRunner('/dexgrid/batches', null, 200);
+        if (
+            !$response instanceof JsonModel
+            || $this->getResponse()->getStatusCode() !== 200
+            || !is_array($response->getVariable('batches'))
+        ) {
+            throw new \RuntimeException('DexGrid curation history is unavailable.');
+        }
+        $wanted = array_fill_keys(array_map('intval', $itemIds), true);
+        $overrides = [];
+        foreach ($response->getVariable('batches') as $batch) {
+            if (!is_array($batch) || ($batch['rollback']['status'] ?? null) === 'complete') {
+                continue;
+            }
+            foreach ($batch['changes'] ?? [] as $change) {
+                $itemId = filter_var($change['item_id'] ?? null, FILTER_VALIDATE_INT);
+                if (
+                    !$itemId || !isset($wanted[$itemId]) || empty($change['applied'])
+                    || !is_array($change['fields'] ?? null)
+                ) {
+                    continue;
+                }
+                foreach ($change['fields'] as $field) {
+                    if (is_string($field)) {
+                        $overrides[$itemId][] = $field;
+                    }
+                }
+            }
+        }
+        foreach ($overrides as &$fields) {
+            $fields = array_values(array_unique($fields));
+        }
+        unset($fields);
+        return $overrides;
+    }
+
+    private function proposalCurrentValue(array $item, string $field): string
+    {
+        if ($field === 'lifecycle') {
+            return $item['is_public'] ? 'public' : 'private';
+        }
+        return (string) ($item[$field] ?? '');
     }
 
     private function booleanLabel($value): string
