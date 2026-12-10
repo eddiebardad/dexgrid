@@ -1,0 +1,1415 @@
+#dexgrid {
+    --dexgrid-ink: #172033;
+    --dexgrid-muted: #5b6578;
+    --dexgrid-border: #d6dbe5;
+    --dexgrid-accent: #1d4ed8;
+    color: var(--dexgrid-ink);
+}
+
+body.dexgrid-admin #content {
+    padding-top: 1.25rem;
+}
+
+.dexgrid-wrap,
+#content .dexgrid-wrap {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    flex: 0 0 100%;
+    min-width: 0;
+}
+
+.dexgrid-topbar,
+.dexgrid-dialog-heading,
+.dexgrid-cartbar,
+.dexgrid-selection,
+.dexgrid-filters,
+.dexgrid-quality,
+.dexgrid-toolbar,
+.dexgrid-tools {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+}
+
+.dexgrid-topbar,
+.dexgrid-cartbar {
+    justify-content: flex-start;
+}
+
+.dexgrid-topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.dexgrid-topbar {
+    box-sizing: border-box;
+    width: 100%;
+    flex: 0 0 100%;
+    min-width: 0;
+    margin-bottom: .45rem;
+    padding: .1rem .75rem;
+    border: 1px solid var(--dexgrid-border);
+    border-left: 4px solid var(--dexgrid-accent);
+    border-radius: .4rem;
+    background: #fff;
+    color: var(--dexgrid-ink);
+}
+
+.dexgrid-topbar #dexgrid-history-open,
+.dexgrid-topbar #dexgrid-loader-open {
+    flex: 0 0 auto;
+}
+
+.dexgrid-topbar h1,
+.dexgrid-dialog-heading h2 {
+    margin: 0;
+}
+
+.dexgrid-topbar h1 {
+    font-size: 1.22rem;
+    line-height: 1.2;
+}
+
+.dexgrid-topbar p {
+    margin: .08rem 0 0;
+    color: var(--dexgrid-muted);
+    font-size: .8rem;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.dexgrid-quality {
+    flex-wrap: wrap;
+    margin: .25rem 0;
+    gap: .4rem .5rem;
+}
+
+.dexgrid-quality button {
+    border: 1px solid var(--dexgrid-border);
+    border-radius: 999px;
+    background: #fff;
+    padding: .3rem .5rem;
+    cursor: pointer;
+    font-size: .83rem;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.dexgrid-quality button.active {
+    border-color: var(--dexgrid-accent);
+    background: #eff6ff;
+    color: #173b93;
+}
+
+.dexgrid-quality span {
+    font-weight: 700;
+    margin-left: .25em;
+}
+
+.dexgrid-filters label,
+.dexgrid-selection label {
+    display: grid;
+    gap: .1rem;
+    font-size: .78rem;
+}
+
+.dexgrid-filters select,
+.dexgrid-filters input,
+.dexgrid-selection select {
+    min-width: 7rem;
+    max-width: 20rem;
+    box-sizing: border-box;
+    height: 1.7rem !important;
+    min-height: 1.7rem !important;
+    padding: .1rem .35rem;
+    font-size: .84rem;
+    line-height: 1.2;
+}
+
+#dexgrid-table {
+    min-height: 32rem;
+    margin-bottom: .75rem;
+}
+
+.dexgrid-cartbar {
+    box-sizing: border-box;
+    flex-wrap: wrap;
+    min-width: 0;
+    padding: .35rem .55rem;
+    border: 1px solid transparent;
+    border-radius: .4rem;
+    background: transparent;
+    gap: .4rem .55rem;
+}
+
+#dexgrid-cartbar[hidden],
+.dexgrid-popover[hidden] {
+    display: none;
+}
+
+.dexgrid-cartbar.has-changes {
+    border-color: #eab308;
+    background: #fffbeb;
+    color: #713f12;
+}
+
+.dexgrid-selection {
+    margin: 0;
+    gap: .5rem;
+}
+
+.dexgrid-selection [hidden] {
+    display: none;
+}
+
+.dexgrid-popover-wrap {
+    position: relative;
+}
+
+.dexgrid-popover {
+    position: absolute;
+    z-index: 80;
+    top: calc(100% + .35rem);
+    right: 0;
+    box-sizing: border-box;
+    width: min(22rem, calc(100vw - 2rem));
+    max-height: min(68vh, 38rem);
+    overflow: auto;
+    padding: .75rem;
+    border: 1px solid var(--dexgrid-border);
+    border-radius: .5rem;
+    background: #fff;
+    box-shadow: 0 8px 28px rgb(15 23 42 / 18%);
+}
+
+.dexgrid-popover-heading,
+.dexgrid-popover-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+
+.dexgrid-popover-heading {
+    margin-bottom: .5rem;
+}
+
+.dexgrid-column-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .15rem .6rem;
+    margin: .5rem 0;
+}
+
+.dexgrid-column-options label,
+.dexgrid-filter-rule label,
+.dexgrid-export-popover label,
+.dexgrid-custom-filter-actions label {
+    display: grid;
+    gap: .15rem;
+    font-size: .78rem;
+}
+
+.dexgrid-column-options label {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.dexgrid-column-options input[type="checkbox"] {
+    flex: 0 0 16px;
+    width: 16px;
+    min-width: 16px;
+    height: 16px;
+    margin: 0 .35rem 0 0;
+}
+
+.dexgrid-popover-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    border-top: 1px solid var(--dexgrid-border);
+    padding-top: .5rem;
+}
+
+.dexgrid-export-popover {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: .5rem;
+}
+
+.dexgrid-export-popover select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: 1.9rem;
+    padding: .2rem 1.8rem .2rem .4rem;
+}
+
+.dexgrid-export-xlsx {
+    border-color: #166534;
+    background: #166534;
+    color: #fff;
+}
+
+.dexgrid-export-csv {
+    border-color: #1d4ed8;
+    background: #eff6ff;
+    color: #173b93;
+}
+
+.dexgrid-custom-filters {
+    margin: .35rem 0 .6rem;
+    padding: .5rem .65rem;
+    border: 1px solid var(--dexgrid-border);
+    border-radius: .4rem;
+    background: #f8fafc;
+}
+
+.dexgrid-custom-filters-heading,
+.dexgrid-custom-filter-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .45rem;
+}
+
+.dexgrid-custom-filters-heading {
+    justify-content: space-between;
+}
+
+.dexgrid-custom-filter-actions select {
+    box-sizing: border-box;
+    height: 1.75rem;
+    min-height: 1.75rem;
+    padding: .1rem 1.8rem .1rem .4rem;
+    font-size: .82rem;
+}
+
+.dexgrid-filter-rule {
+    display: grid;
+    align-items: end;
+    gap: .5rem;
+    margin-top: .45rem;
+    padding-top: .45rem;
+    border-top: 1px solid #e2e8f0;
+}
+
+.dexgrid-filter-rule select,
+.dexgrid-filter-rule input {
+    box-sizing: border-box;
+    min-width: 0;
+}
+
+.dexgrid-filter-error {
+    margin: .35rem 0 0;
+    color: #991b1b;
+    font-size: .85rem;
+}
+
+#dexgrid-alert {
+    position: fixed;
+    z-index: 1100;
+    top: 1rem;
+    right: 1rem;
+    max-width: min(32rem, calc(100vw - 2rem));
+}
+
+#dexgrid-alert:not(:empty) {
+    padding: .75rem 1rem;
+    border: 1px solid var(--dexgrid-border);
+    border-radius: .4rem;
+    background: #fff;
+    box-shadow: 0 4px 20px rgb(15 23 42 / 15%);
+}
+
+#dexgrid-alert[data-type="success"]:not(:empty) {
+    border-color: #15803d;
+    background: #f0fdf4;
+    color: #166534;
+}
+
+#dexgrid-alert[data-type="warning"]:not(:empty),
+#dexgrid-alert[data-type="error"]:not(:empty) {
+    border-color: #b45309;
+    background: #fffbeb;
+    color: #92400e;
+}
+
+.dexgrid-changed {
+    background: #fff4d6 !important;
+}
+
+.tabulator-row .tabulator-cell.dexgrid-cell-changed {
+    background: #ffe8a3 !important;
+}
+
+#dexgrid-table .tabulator-header .tabulator-col.tabulator-frozen,
+#dexgrid-table .tabulator-row .tabulator-cell.tabulator-frozen {
+    background-color: #fff !important;
+}
+
+#dexgrid-table .tabulator-header .tabulator-col[tabulator-field="title"],
+#dexgrid-table .tabulator-row .tabulator-cell[tabulator-field="title"] {
+    border-right: 2px solid #94a3b8 !important;
+    box-shadow: 4px 0 8px -4px rgba(15, 23, 42, 0.18);
+}
+
+#dexgrid-table .tabulator-row .tabulator-cell.tabulator-frozen.dexgrid-cell-changed {
+    background-color: #ffe8a3 !important;
+}
+
+#dexgrid-table .tabulator-row.dexgrid-changed .tabulator-cell[tabulator-field="title"] {
+    background-color: #fff4d6 !important;
+}
+
+#dexgrid-table .tabulator-row.dexgrid-changed .tabulator-cell[tabulator-field="title"].dexgrid-cell-changed {
+    background-color: #ffe8a3 !important;
+}
+
+#dexgrid-table .tabulator-row:not(.dexgrid-changed) .tabulator-cell[tabulator-field="title"] {
+    background-color: #fff !important;
+}
+
+.dexgrid-truncate {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.dexgrid-empty-cart {
+    margin: .75rem 0;
+    padding: .75rem 1rem;
+    border: 1px solid #cbd5e1;
+    border-radius: .4rem;
+    background: #f8fafc;
+    color: #334155;
+}
+
+.dexgrid-editor {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 2rem;
+}
+
+.dexgrid-public-editor {
+    width: 1.1rem;
+    height: 1.1rem;
+    accent-color: var(--dexgrid-accent);
+}
+
+.dexgrid-delete,
+.dexgrid-error {
+    color: #991b1b;
+    background: #fee2e2;
+}
+
+.dexgrid-diff {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.dexgrid-diff th,
+.dexgrid-diff td {
+    padding: .5rem;
+    border: 1px solid var(--dexgrid-border);
+    text-align: left;
+    vertical-align: top;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.dexgrid-diff th {
+    background: #f3f5f9;
+}
+
+.dexgrid-course-title {
+    display: block;
+    max-width: 19rem;
+    font-weight: 600;
+}
+
+.dexgrid-muted {
+    color: var(--dexgrid-muted);
+    font-size: .85em;
+}
+
+.dexgrid-reverted {
+    display: inline-block;
+    padding: .2rem .45rem;
+    border-radius: 999px;
+    background: #dcfce7;
+    color: #166534;
+    font-size: .8rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+dialog {
+    width: min(72rem, calc(100vw - 2rem));
+    max-height: 85vh;
+    overflow: auto;
+    border: 1px solid var(--dexgrid-border);
+    border-radius: .6rem;
+    padding: 1rem;
+}
+
+dialog::backdrop {
+    background: rgb(15 23 42 / 55%);
+}
+
+#dexgrid-loader-dialog {
+    width: min(48rem, calc(100vw - 2rem));
+}
+
+.dexgrid-dialog-heading {
+    justify-content: space-between;
+    margin-bottom: 1rem;
+}
+
+#dexgrid-progress {
+    width: 100%;
+    margin: 1rem 0;
+}
+
+#dexgrid-progress-label:empty {
+    display: none;
+}
+
+.dexgrid-links {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+
+.dexgrid-links a {
+    display: inline-block;
+    padding: .12rem .34rem;
+    border: 1px solid #bfdbfe;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1e3a8a;
+    font-size: .75rem;
+    line-height: 1.2;
+    text-decoration: none;
+}
+
+.dexgrid-links a:hover,
+.dexgrid-links a:focus-visible {
+    border-color: #1d4ed8;
+    background: #dbeafe;
+    color: #172554;
+}
+
+.dexgrid-active-job {
+    display: grid;
+    grid-template-columns: auto minmax(8rem, 1fr) minmax(16rem, 2fr);
+    align-items: center;
+    gap: .6rem;
+    margin: .35rem 0;
+    padding: .45rem .65rem;
+    border: 1px solid #93c5fd;
+    border-radius: .4rem;
+    background: #eff6ff;
+    color: #1e3a8a;
+}
+
+.dexgrid-active-job[hidden] {
+    display: none;
+}
+
+.dexgrid-active-job progress {
+    width: 100%;
+}
+
+.dexgrid-loader-drop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    margin: .5rem 0;
+    padding: .75rem;
+    border: 2px dashed #93c5fd;
+    border-radius: .5rem;
+    background: #f8fafc;
+    color: #1e3a8a;
+    cursor: pointer;
+    text-align: center;
+}
+
+.dexgrid-loader-drop.is-dragging {
+    border-color: #1d4ed8;
+    background: #eff6ff;
+}
+
+.dexgrid-loader-drop input {
+    max-width: 100%;
+}
+
+.dexgrid-loader-limits,
+.dexgrid-loader-ignore {
+    color: var(--dexgrid-muted);
+    font-size: .84rem;
+}
+
+.dexgrid-loader-ignore {
+    display: flex;
+    align-items: flex-start;
+    gap: .5rem;
+    margin: .5rem 0;
+}
+
+.dexgrid-loader-ignore input,
+.dexgrid-loader-fields input {
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    margin: .1rem 0 0;
+}
+
+.dexgrid-loader-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35rem .75rem;
+    margin: .35rem 0;
+}
+
+.dexgrid-loader-fields label {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+}
+
+.dexgrid-loader-mode {
+    display: grid;
+    gap: .2rem;
+    margin: .5rem 0;
+}
+
+.dexgrid-loader-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-top: .5rem;
+}
+
+#dexgrid-loader-warnings {
+    color: #854d0e;
+    font-size: .85rem;
+}
+
+#dexgrid-loader-warnings ul {
+    margin: .25rem 0;
+}
+
+.dexgrid-wrap button.dexgrid-show-more {
+    margin: .5rem 0 !important;
+}
+
+.dexgrid-paste-target {
+    outline: 2px solid #2563eb !important;
+    outline-offset: -2px;
+}
+
+@media (max-width: 760px) {
+    .dexgrid-topbar,
+    .dexgrid-cartbar,
+    .dexgrid-toolbar {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .dexgrid-topbar {
+        gap: .4rem;
+    }
+
+    .dexgrid-topbar-actions {
+        margin-left: 0;
+        flex-wrap: wrap;
+    }
+
+    .dexgrid-topbar p {
+        white-space: normal;
+    }
+
+    .dexgrid-filter-rule {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dexgrid-active-job {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.dexgrid-wrap :is(button, .button),
+.dexgrid-wrap dialog :is(button, .button) {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 !important;
+    min-height: 36px !important;
+    height: 36px !important;
+    padding: 0 12px !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 6px !important;
+    background: #fff !important;
+    color: #0f172a !important;
+    font-size: 13px !important;
+    font-weight: 600;
+    line-height: 1.2 !important;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.dexgrid-wrap :is(button, .button):hover:not(:disabled),
+.dexgrid-wrap dialog :is(button, .button):hover:not(:disabled) {
+    background: #f1f5f9 !important;
+}
+
+.dexgrid-wrap .button-primary,
+.dexgrid-wrap dialog .button-primary {
+    border-color: #1d4ed8 !important;
+    background: #1d4ed8 !important;
+    color: #fff !important;
+}
+
+.dexgrid-wrap .button-primary:hover:not(:disabled),
+.dexgrid-wrap dialog .button-primary:hover:not(:disabled) {
+    border-color: #1e40af !important;
+    background: #1e40af !important;
+}
+
+.dexgrid-wrap .dexgrid-danger,
+.dexgrid-wrap dialog .dexgrid-danger {
+    border-color: #fecaca !important;
+    background: #fff7ed !important;
+    color: #9a3412 !important;
+}
+
+.dexgrid-wrap .dexgrid-danger:hover:not(:disabled),
+.dexgrid-wrap dialog .dexgrid-danger:hover:not(:disabled) {
+    border-color: #fdba74 !important;
+    background: #ffedd5 !important;
+}
+
+.dexgrid-wrap .dexgrid-quality button.active,
+.dexgrid-wrap .dexgrid-quality button.active:hover {
+    border-color: #1d4ed8 !important;
+    background: #eff6ff !important;
+    color: #173b93 !important;
+}
+
+.dexgrid-wrap [data-rollback]:not(:disabled) {
+    border-color: #fcd34d !important;
+    background: #fffbeb !important;
+    color: #854d0e !important;
+}
+
+.dexgrid-wrap :is(button, .button):disabled,
+.dexgrid-wrap dialog :is(button, .button):disabled {
+    border-color: #e2e8f0 !important;
+    background: #f1f5f9 !important;
+    color: #94a3b8 !important;
+    cursor: not-allowed;
+    opacity: 1;
+}
+
+.dexgrid-wrap :is(select, input[type="text"], input[type="number"], input[type="date"], input[type="search"]),
+.dexgrid-wrap dialog :is(select, input[type="text"], input[type="number"], input[type="date"], input[type="search"]) {
+    box-sizing: border-box !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 6px !important;
+    background: #fff !important;
+    color: #0f172a !important;
+    font-size: 13px !important;
+    line-height: 1.3 !important;
+}
+
+.dexgrid-wrap :is(select, input[type="text"], input[type="number"], input[type="date"], input[type="search"]) {
+    padding: 0 10px !important;
+}
+
+.dexgrid-wrap :is(select, input):focus-visible,
+.dexgrid-wrap dialog :is(select, input):focus-visible {
+    outline: 3px solid rgb(59 130 246 / 28%);
+    outline-offset: 1px;
+}
+
+.dexgrid-wrap input[type="checkbox"],
+.dexgrid-wrap dialog input[type="checkbox"] {
+    accent-color: #1d4ed8;
+}
+
+.dexgrid-topbar #dexgrid-history-open,
+.dexgrid-topbar #dexgrid-loader-open {
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 12px !important;
+}
+
+.dexgrid-filters {
+    display: grid;
+    grid-template-columns:
+        minmax(120px, 1.2fr)
+        minmax(120px, 1.2fr)
+        minmax(118px, 1fr)
+        minmax(130px, 1.25fr)
+        minmax(76px, .65fr)
+        minmax(108px, .9fr)
+        minmax(140px, 1.35fr)
+        minmax(220px, 2fr)
+        minmax(74px, .6fr);
+    align-items: end;
+    flex-wrap: nowrap;
+    gap: 8px;
+    margin: 8px 0;
+}
+
+.dexgrid-filters label {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+    font-size: 12px;
+    line-height: 1.2;
+}
+
+.dexgrid-filters select,
+.dexgrid-filters input {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+}
+
+.dexgrid-filters .dexgrid-search {
+    min-width: 0;
+}
+
+.dexgrid-toolbar {
+    position: relative;
+    z-index: 30;
+    align-items: center;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 8px 0;
+    overflow: visible;
+}
+
+.dexgrid-selection,
+.dexgrid-tools {
+    position: relative;
+    z-index: 30;
+    overflow: visible;
+    align-items: center;
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+    min-width: 0;
+    gap: 6px;
+}
+
+.dexgrid-selection label {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 8px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.dexgrid-selection #dexgrid-bulk-field {
+    width: 205px;
+    min-width: 205px;
+    max-width: 205px;
+}
+
+.dexgrid-selection #dexgrid-bulk-value,
+.dexgrid-selection #dexgrid-bulk-language {
+    width: 150px;
+    min-width: 110px;
+}
+
+.dexgrid-selection .dexgrid-inline-check {
+    display: inline-flex;
+    align-items: center;
+    align-self: center;
+    gap: 6px;
+    min-height: 36px;
+    white-space: nowrap;
+}
+
+.dexgrid-selection .dexgrid-inline-check input {
+    width: 16px;
+    height: 16px;
+    min-height: 0 !important;
+    margin: 0;
+}
+
+.dexgrid-tools {
+    justify-content: flex-end;
+    margin-left: auto;
+}
+
+.dexgrid-wrap .button.dexgrid-filter-toggle {
+    border-color: transparent !important;
+    background: transparent !important;
+    color: var(--dexgrid-muted) !important;
+    font-size: 12px !important;
+    padding: 0 7px !important;
+}
+
+.dexgrid-wrap .button.dexgrid-filter-toggle:hover {
+    background: #f1f5f9 !important;
+}
+
+.dexgrid-custom-filters[hidden],
+.dexgrid-ai-bulk-actions[hidden] {
+    display: none !important;
+}
+
+.dexgrid-cartbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 54px;
+    margin: 8px 0;
+    padding: 8px 14px;
+    border-radius: 8px;
+}
+
+.dexgrid-cartbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dexgrid-export-popover {
+    width: min(360px, calc(100vw - 2rem));
+}
+
+.dexgrid-export-loader-description {
+    margin: 6px 0 0;
+    color: #475569;
+    font-size: 12px;
+    line-height: 1.4;
+    white-space: normal;
+}
+
+.dexgrid-popover-heading > button,
+.dexgrid-dialog-heading > button {
+    width: 30px !important;
+    min-width: 30px !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    padding: 0 !important;
+    font-size: 20px !important;
+    line-height: 1 !important;
+}
+
+.dexgrid-custom-filters-heading {
+    flex-wrap: nowrap;
+}
+
+.dexgrid-custom-filters-heading > strong {
+    white-space: nowrap;
+}
+
+.dexgrid-custom-filter-actions {
+    flex-wrap: nowrap;
+    gap: 8px;
+}
+
+.dexgrid-custom-filter-actions .dexgrid-custom-filter-combine {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+
+.dexgrid-custom-filter-combine select {
+    min-width: 220px;
+}
+
+.dexgrid-filter-rule {
+    grid-template-columns: minmax(10rem, 1.3fr) minmax(9rem, 1fr) minmax(12rem, 1.5fr) 36px;
+}
+
+.dexgrid-filter-rule label {
+    min-width: 0;
+    gap: 4px;
+}
+
+.dexgrid-filter-rule select,
+.dexgrid-filter-rule input {
+    width: 100%;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 10px !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 6px !important;
+    background: #fff !important;
+    color: #0f172a !important;
+    font-size: 13px !important;
+}
+
+.dexgrid-filter-rule .is-empty-value {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.dexgrid-filter-rule .dexgrid-filter-remove {
+    width: 36px !important;
+    min-width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 !important;
+    font-size: 22px !important;
+}
+
+.dexgrid-applied {
+    display: inline-block;
+    padding: 4px 8px;
+    border: 1px solid #bfdbfe;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1e40af;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.dexgrid-rollback-confirm {
+    margin: 0 0 12px;
+    padding: 12px 14px;
+    border: 1px solid #f59e0b;
+    border-radius: 8px;
+    background: #fffbeb;
+    color: #713f12;
+}
+
+.dexgrid-rollback-confirm[hidden] {
+    display: none;
+}
+
+.dexgrid-rollback-confirm p {
+    margin: 0 0 8px;
+}
+
+.dexgrid-rollback-confirm-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+#dexgrid-rollback-progress {
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+}
+
+#dexgrid-rollback-progress[hidden] {
+    display: none !important;
+}
+
+#dexgrid-rollback-progress-label:empty {
+    display: none;
+}
+
+.dexgrid-ai-bulk-actions {
+    display: flex;
+    align-items: center;
+    flex: 0 0 100%;
+    gap: 8px;
+    min-width: 0;
+    width: 100%;
+    margin: 8px 0;
+    padding: 6px 8px;
+    overflow-x: auto;
+    border: 1px solid #dbeafe;
+    border-radius: 7px;
+    background: #f8fbff;
+}
+
+.dexgrid-ai-bulk-actions strong {
+    flex: 0 0 auto;
+    color: #334155;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.dexgrid-wrap .dexgrid-ai-bulk-actions > button {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: max-content;
+    min-height: 40px !important;
+    height: auto !important;
+    padding: 6px 8px !important;
+    text-align: center;
+    white-space: nowrap !important;
+}
+
+.dexgrid-proposals {
+    display: grid;
+    gap: 8px;
+    min-width: 280px;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+#dexgrid-table .tabulator-cell[tabulator-field="proposals"] {
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+.dexgrid-proposal {
+    padding: 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #f8fafc;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+.dexgrid-proposal.is-in-cart {
+    border-color: #86c89a;
+    background: #f0fdf4;
+}
+
+.dexgrid-proposal-heading,
+.dexgrid-proposal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+}
+
+.dexgrid-proposal-heading {
+    margin-bottom: 5px;
+}
+
+.dexgrid-proposal-badge,
+.dexgrid-proposal-confidence,
+.dexgrid-proposal-warning,
+.dexgrid-proposal-vendor {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    color: #1e293b;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.dexgrid-proposal-badge.is-applied {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.dexgrid-proposal-warning {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.dexgrid-proposal-summary,
+.dexgrid-proposal-metadata {
+    margin: 4px 0;
+    line-height: 1.35;
+}
+
+.dexgrid-proposal details {
+    margin: 5px 0;
+}
+
+.dexgrid-proposal details summary {
+    list-style: none;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.dexgrid-proposal details summary::-webkit-details-marker {
+    display: none;
+}
+
+.dexgrid-proposal details summary::before {
+    display: inline-block;
+    width: 1.1em;
+    color: #475569;
+    content: "▸";
+}
+
+.dexgrid-proposal details[open] > summary::before {
+    content: "▾";
+}
+
+.dexgrid-proposal-detail-section {
+    margin: 8px 0;
+}
+
+.dexgrid-proposal-detail-section h4 {
+    margin: 0 0 3px;
+    font-size: .82rem;
+}
+
+.dexgrid-proposal-detail-section ul {
+    margin: 0;
+    padding-left: 1.25rem;
+}
+
+.dexgrid-proposal-detail-section li,
+.dexgrid-proposal-detail-section blockquote {
+    margin: 2px 0;
+    overflow-wrap: break-word;
+}
+
+.dexgrid-proposal-detail-section blockquote {
+    padding-left: .65rem;
+    border-left: 3px solid #cbd5e1;
+    color: #334155;
+}
+
+.dexgrid-proposal-metadata {
+    color: #475569;
+    font-size: .78rem;
+}
+
+.dexgrid-proposal-diff {
+    max-height: 12rem;
+    overflow: auto;
+    padding: 6px;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    background: #fff;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+.dexgrid-proposal-diff del {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.dexgrid-proposal-diff ins {
+    background: #dcfce7;
+    color: #166534;
+    text-decoration: none;
+}
+
+.dexgrid-proposal-actions {
+    margin-top: 6px;
+}
+
+.dexgrid-proposal-accept.is-in-cart {
+    border-color: #15803d !important;
+    background: #15803d !important;
+    color: #fff !important;
+}
+
+.dexgrid-wrap .dexgrid-proposal-dismiss {
+    border-color: transparent !important;
+    background: transparent !important;
+    color: #64748b !important;
+    box-shadow: none !important;
+    font-size: .78rem;
+}
+
+.dexgrid-wrap .dexgrid-proposal-dismiss:hover:not(:disabled) {
+    border-color: #cbd5e1 !important;
+    background: #f1f5f9 !important;
+    color: #334155 !important;
+}
+
+.dexgrid-loader-drop {
+    max-width: 100%;
+    min-height: 150px;
+    border-color: #94a3b8;
+}
+
+.dexgrid-sr-only {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    clip-path: inset(50%) !important;
+}
+
+.dexgrid-loader-file-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+}
+
+.dexgrid-loader-file-name {
+    max-width: min(100%, 42rem);
+    padding: 5px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 999px;
+    background: #fff;
+    color: #334155;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.dexgrid-loader-limits {
+    font-size: 12px;
+}
+
+.dexgrid-loader-mode {
+    max-width: 320px;
+}
+
+.dexgrid-loader-mode select {
+    width: 100%;
+}
+
+.dexgrid-loader-footer {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
+}
+
+.dexgrid-loader-actions {
+    justify-content: flex-end;
+}
+
+.dexgrid-wrap .tabulator,
+.dexgrid-wrap .tabulator .tabulator-header,
+.dexgrid-wrap .tabulator .tabulator-tableholder {
+    border-color: #e2e8f0 !important;
+    background: #f8fafc !important;
+}
+
+.dexgrid-wrap .tabulator .tabulator-header {
+    color: #0f172a;
+}
+
+#dexgrid-table .tabulator-alert {
+    background: rgb(248 250 252 / 78%);
+}
+
+#dexgrid-table .tabulator-alert .tabulator-alert-msg.tabulator-alert-state-msg {
+    opacity: 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 999px;
+    background: #fff;
+    color: #334155;
+    box-shadow: 0 4px 14px rgb(15 23 42 / 10%);
+    animation: dexgrid-loader-appear 1ms linear 180ms forwards;
+}
+
+#dexgrid-table .tabulator-alert .tabulator-alert-msg.tabulator-alert-state-error {
+    opacity: 1;
+    animation: none;
+}
+
+@keyframes dexgrid-loader-appear {
+    to { opacity: 1; }
+}
+
+@media (min-width: 761px) and (max-width: 1279px) {
+    .dexgrid-filters {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .dexgrid-selection {
+        gap: 4px;
+    }
+
+    .dexgrid-custom-filters-heading,
+    .dexgrid-custom-filter-actions {
+        flex-wrap: wrap;
+    }
+
+    .dexgrid-selection #dexgrid-bulk-field {
+        width: 130px;
+        min-width: 130px;
+        max-width: 130px;
+    }
+
+    .dexgrid-wrap .dexgrid-toolbar :is(button, .button) {
+        padding-right: 7px !important;
+        padding-left: 7px !important;
+        font-size: 12px !important;
+    }
+}
+
+@media (max-width: 1179px) {
+    .dexgrid-toolbar {
+        flex-wrap: wrap;
+    }
+
+    .dexgrid-tools {
+        flex-wrap: wrap;
+    }
+}
+
+@media (max-width: 760px) {
+    .dexgrid-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .dexgrid-filters .dexgrid-search {
+        grid-column: 1 / -1;
+    }
+
+    .dexgrid-toolbar,
+    .dexgrid-selection,
+    .dexgrid-tools,
+    .dexgrid-cartbar,
+    .dexgrid-cartbar-actions {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .dexgrid-selection #dexgrid-bulk-field,
+    .dexgrid-selection #dexgrid-bulk-value,
+    .dexgrid-selection #dexgrid-bulk-language {
+        width: 100%;
+        max-width: none;
+    }
+
+    .dexgrid-tools {
+        width: 100%;
+        margin-left: 0;
+    }
+
+    .dexgrid-ai-bulk-actions {
+        overflow-x: auto;
+    }
+
+    .dexgrid-tools .dexgrid-popover-wrap,
+    .dexgrid-tools .dexgrid-popover-wrap > button {
+        width: 100%;
+    }
+
+    .dexgrid-custom-filters-heading,
+    .dexgrid-custom-filter-actions,
+    .dexgrid-custom-filter-actions .dexgrid-custom-filter-combine {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .dexgrid-custom-filter-combine select {
+        min-width: 0;
+    }
+
+    .dexgrid-loader-footer,
+    .dexgrid-loader-actions {
+        align-items: stretch;
+        flex-direction: column;
+    }
+}

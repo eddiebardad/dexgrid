@@ -1,0 +1,263 @@
+<?php
+$this->headTitle('DexGrid | Cursodex');
+$this->htmlElement('body')->appendAttribute('class', 'dexgrid-admin');
+$assetVersion = static function (string $asset): string {
+    $mtime = filemtime(OMEKA_PATH . '/modules/DexGrid/asset/' . $asset);
+    if ($mtime === false) {
+        throw new RuntimeException(sprintf('Unable to read DexGrid asset timestamp: %s', $asset));
+    }
+    return (string) $mtime;
+};
+$bootstrapJson = json_encode(
+    $bootstrap,
+    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR
+);
+?>
+<section id="dexgrid" class="dexgrid-wrap"
+    data-endpoint="<?= $this->escapeHtmlAttr($endpoint) ?>"
+    data-csrf="<?= $this->escapeHtmlAttr($csrfToken) ?>"
+    data-upload-max="<?= $this->escapeHtmlAttr($uploadMaxFilesize) ?>"
+    data-post-max="<?= $this->escapeHtmlAttr($postMaxSize) ?>">
+    <div class="dexgrid-topbar">
+        <div class="dexgrid-topbar-copy">
+            <h1>DexGrid · Curación de cursos</h1>
+            <p>Edición segura con simulación previa y rollback.</p>
+        </div>
+        <div class="dexgrid-topbar-actions">
+            <a class="button" href="/admin/dex-ingest">Abrir DexIngest</a>
+            <button type="button" class="button" id="dexgrid-loader-open">Cargar CSV (Loader)</button>
+            <button type="button" class="button" id="dexgrid-proposals-open">Importar propuestas IA (.json)</button>
+            <input id="dexgrid-proposals-file" class="dexgrid-sr-only" type="file" accept=".json,application/json">
+            <button type="button" class="button" id="dexgrid-history-open">Historial y rollback</button>
+        </div>
+    </div>
+
+    <nav class="dexgrid-quality" aria-label="Filtros de calidad">
+        <button type="button" data-quality="all" class="active">Todos <span data-count="total">—</span></button>
+        <button type="button" data-quality="private">Privados <span data-count="private">—</span></button>
+        <button type="button" data-quality="uncategorized">Sin categoría <span data-count="uncategorized">—</span></button>
+        <button type="button" data-quality="no_description">Sin descripción <span data-count="no_description">—</span></button>
+        <button type="button" data-quality="placeholder_null">Valor "NULL" / basura <span data-count="placeholder_null">—</span></button>
+        <button type="button" data-quality="short_description">Descripción &lt; 60 car. <span data-count="short_description">—</span></button>
+        <button type="button" data-quality="no_level">Sin nivel <span data-count="no_level">—</span></button>
+        <button type="button" data-quality="no_keywords">Sin keywords <span data-count="no_keywords">—</span></button>
+        <button type="button" data-quality="no_duration">Sin duración <span data-count="no_duration">—</span></button>
+        <button type="button" data-quality="proposals">Con propuesta IA <span data-count="pending_proposals">—</span></button>
+    </nav>
+
+    <form class="dexgrid-filters" id="dexgrid-filters">
+        <label>Categoría <select name="category"><option value="">Todas</option></select></label>
+        <label>Proveedor <select name="provider"><option value="">Todos</option></select></label>
+        <label>Nivel <select name="level"><option value="">Todos</option></select></label>
+        <label>Credencial <select name="credential"><option value="">Todas</option></select></label>
+        <label>Idioma
+            <input name="language" type="text" list="dexgrid-language-options" maxlength="3" pattern="[a-zA-Z]{2,3}" placeholder="Todos" autocomplete="off">
+        </label>
+        <datalist id="dexgrid-language-options"></datalist>
+        <label>Visibilidad
+            <select name="visibility"><option value="">Todas</option><option value="public">Públicos</option><option value="private">Privados</option></select>
+        </label>
+        <label>Propuestas IA
+            <select name="proposal_filter">
+                <option value="">Sin filtrar</option>
+                <option value="all">Todas con propuesta</option>
+                <option value="confidence_high">Confianza alta</option>
+                <option value="fill_empty">Rellenar vacíos</option>
+                <option value="reclassify">Reclasificar categoría</option>
+                <option value="promo_trim">Podar promo en descripción</option>
+                <option value="ready_to_publish">Listos para publicar</option>
+                <option value="closed_expired">Cohortes cerradas / vencidas</option>
+                <option value="replacement">Reemplazo de edición anual</option>
+            </select>
+        </label>
+        <label class="dexgrid-search">Buscar <input name="search" type="search" maxlength="160" placeholder="Título, descripción, ID, slug o URL"></label>
+        <label>Filas
+            <select id="dexgrid-page-size"><option>50</option><option>100</option><option>250</option></select>
+        </label>
+    </form>
+
+    <div class="dexgrid-toolbar">
+        <div class="dexgrid-selection">
+            <label>Acción masiva
+                <select id="dexgrid-bulk-field">
+                    <option value="">Selecciona una acción</option>
+                    <option value="category">Asignar categoría</option>
+                    <option value="level">Asignar nivel</option>
+                    <option value="credential">Asignar credencial</option>
+                    <option value="language">Asignar idioma</option>
+                    <option value="is_public">Cambiar visibilidad</option>
+                    <option value="delete">Marcar para eliminar</option>
+                </select>
+            </label>
+            <select id="dexgrid-bulk-value" aria-label="Valor de acción masiva" hidden></select>
+            <input id="dexgrid-bulk-language" type="text" list="dexgrid-language-options" maxlength="3" pattern="[a-zA-Z]{2,3}" aria-label="Idioma de acción masiva" hidden>
+            <button type="button" class="button" id="dexgrid-bulk-apply">Aplicar a seleccionados</button>
+            <label class="dexgrid-inline-check"><input id="dexgrid-changed-filter" type="checkbox"> Solo carrito</label>
+        </div>
+        <div class="dexgrid-tools">
+            <button type="button" class="button dexgrid-filter-toggle" id="dexgrid-filter-toggle"
+                aria-expanded="false" aria-controls="dexgrid-custom-filters">
+                Filtros personalizados <span id="dexgrid-filter-count" hidden></span>
+            </button>
+            <div class="dexgrid-popover-wrap" id="dexgrid-columns-wrap">
+                <button type="button" class="button" id="dexgrid-columns-toggle" aria-expanded="false" aria-controls="dexgrid-columns-popover">
+                    Columnas (<span id="dexgrid-columns-count">—</span>)
+                </button>
+                <div class="dexgrid-popover" id="dexgrid-columns-popover" hidden>
+                    <div class="dexgrid-popover-heading">
+                        <strong>Columnas visibles</strong>
+                        <button type="button" data-popover-close aria-label="Cerrar">×</button>
+                    </div>
+                    <div id="dexgrid-column-options" class="dexgrid-column-options"></div>
+                    <div class="dexgrid-popover-actions">
+                        <button type="button" class="button" id="dexgrid-columns-standard">Vista estándar</button>
+                        <button type="button" class="button" id="dexgrid-columns-all">Mostrar todas</button>
+                    </div>
+                </div>
+            </div>
+            <div class="dexgrid-popover-wrap" id="dexgrid-export-wrap">
+                <button type="button" class="button" id="dexgrid-export-toggle" aria-expanded="false" aria-controls="dexgrid-export-popover">
+                    Exportar reporte (<span id="dexgrid-export-count">0</span>) ▾
+                </button>
+                <div class="dexgrid-popover dexgrid-export-popover" id="dexgrid-export-popover" hidden>
+                    <div class="dexgrid-popover-heading">
+                        <strong>Exportar reporte</strong>
+                        <button type="button" data-popover-close aria-label="Cerrar">×</button>
+                    </div>
+                    <label>Alcance de columnas
+                        <select id="dexgrid-export-scope">
+                            <option value="visible">Columnas visibles en tabla</option>
+                            <option value="all">Todas las columnas</option>
+                            <option value="loader">Plantilla Loader (ID + Título + URL fuente + Descripción)</option>
+                        </select>
+                        <p id="dexgrid-export-loader-description" class="dexgrid-export-loader-description" hidden>
+                            Plantilla Loader (ID + Título + URL fuente + Descripción)
+                        </p>
+                    </label>
+                    <button type="button" class="button dexgrid-export-xlsx" data-export-format="xlsx">Descargar Excel (.xlsx)</button>
+                    <button type="button" class="button dexgrid-export-csv" data-export-format="csv">Descargar CSV (.csv)</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="dexgrid-cartbar" id="dexgrid-cartbar" hidden>
+        <strong><span id="dexgrid-cart-count">0</span> <span id="dexgrid-cart-label">cursos modificados</span></strong>
+        <div class="dexgrid-cartbar-actions">
+            <button type="button" class="button" id="dexgrid-cart-open">Ver / editar carrito</button>
+            <button type="button" class="button dexgrid-danger" id="dexgrid-cart-clear">Descartar todo</button>
+            <button type="button" class="button button-primary" id="dexgrid-dry-run">Simular (Dry-run)</button>
+        </div>
+    </div>
+
+    <section class="dexgrid-custom-filters" id="dexgrid-custom-filters" aria-label="Filtros personalizados" hidden>
+        <div class="dexgrid-custom-filters-heading">
+            <strong>Filtros personalizados</strong>
+            <div class="dexgrid-custom-filter-actions">
+                <label class="dexgrid-custom-filter-combine"><span>Cumplir:</span>
+                    <select id="dexgrid-filters-logic">
+                        <option value="AND">Todas las condiciones (Y)</option>
+                        <option value="OR">Cualquiera (O)</option>
+                    </select>
+                </label>
+                <button type="button" class="button" id="dexgrid-filter-add">+ Añadir filtro</button>
+                <button type="button" class="button button-primary" id="dexgrid-filter-apply">Aplicar</button>
+                <button type="button" class="button" id="dexgrid-filter-clear">Limpiar reglas</button>
+            </div>
+        </div>
+        <div id="dexgrid-filter-rules"></div>
+        <p id="dexgrid-filter-error" class="dexgrid-filter-error" role="alert" hidden></p>
+    </section>
+
+    <p id="dexgrid-empty-cart" class="dexgrid-empty-cart" role="status" hidden>No hay cursos con cambios en el carrito.</p>
+    <div id="dexgrid-active-job" class="dexgrid-active-job" role="status" hidden>
+        <strong>Lote en curso</strong>
+        <progress id="dexgrid-active-progress" max="100" value="0"></progress>
+        <span id="dexgrid-active-progress-label"></span>
+    </div>
+
+    <div class="dexgrid-ai-bulk-actions" id="dexgrid-ai-bulk-actions" aria-label="Acciones de propuestas IA" hidden>
+        <strong id="dexgrid-ai-selected-count">0 seleccionados · IA:</strong>
+        <button type="button" class="button" id="dexgrid-ai-accept-fields" disabled>Aceptar campos seleccionados</button>
+        <button type="button" class="button" id="dexgrid-ai-publish" disabled>Aceptar y publicar borradores</button>
+        <button type="button" class="button" id="dexgrid-ai-tombstone" disabled>Aplicar lápida a cohortes cerradas</button>
+        <button type="button" class="button dexgrid-danger" id="dexgrid-ai-dismiss" disabled>Descartar propuestas seleccionadas</button>
+    </div>
+    <div id="dexgrid-table" aria-label="Cursos de Cursodex"></div>
+    <div id="dexgrid-alert" role="status" aria-live="polite"></div>
+
+    <dialog id="dexgrid-cart-dialog">
+        <div class="dexgrid-dialog-heading"><h2>Carrito de cambios</h2><button type="button" data-close>×</button></div>
+        <div id="dexgrid-cart-content"></div>
+    </dialog>
+    <dialog id="dexgrid-dry-dialog">
+        <div class="dexgrid-dialog-heading"><h2>Simulación de cambios</h2><button type="button" data-close>×</button></div>
+        <div id="dexgrid-dry-content"></div>
+        <progress id="dexgrid-progress" max="100" value="0" hidden></progress>
+        <p id="dexgrid-progress-label"></p>
+        <button type="button" class="button button-primary" id="dexgrid-apply" disabled>Confirmar y aplicar lote</button>
+    </dialog>
+    <dialog id="dexgrid-history-dialog">
+        <div class="dexgrid-dialog-heading"><h2>Historial y rollback</h2><button type="button" data-close>×</button></div>
+        <section id="dexgrid-rollback-confirm" class="dexgrid-rollback-confirm" hidden>
+            <p id="dexgrid-rollback-confirm-message"></p>
+            <div class="dexgrid-rollback-confirm-actions">
+                <button type="button" class="button button-primary" id="dexgrid-rollback-confirm-button">Confirmar reversión</button>
+                <button type="button" class="button" id="dexgrid-rollback-cancel">Cancelar</button>
+            </div>
+            <progress id="dexgrid-rollback-progress" max="100" value="0" hidden></progress>
+            <p id="dexgrid-rollback-progress-label" role="status" aria-live="polite"></p>
+        </section>
+        <div id="dexgrid-history-content"></div>
+    </dialog>
+    <dialog id="dexgrid-loader-dialog">
+        <div class="dexgrid-dialog-heading"><h2>Cargar CSV (Loader)</h2><button type="button" data-close>×</button></div>
+        <p>Sube un archivo <code>.csv</code> con la columna <code>ID</code> y solo las columnas que quieras actualizar (por ejemplo, <code>ID</code> y <code>Descripción</code>). Compatible con <code>,</code> o <code>;</code> y CSV UTF-8 / Excel.</p>
+        <div class="dexgrid-loader-drop" id="dexgrid-loader-drop">
+            <input id="dexgrid-loader-file" class="dexgrid-sr-only" type="file" accept=".csv,text/csv">
+            <span>Arrastra aquí un archivo CSV</span>
+            <div class="dexgrid-loader-file-actions">
+                <button type="button" class="button" id="dexgrid-loader-select-file">Seleccionar archivo .csv</button>
+                <button type="button" class="button dexgrid-danger" id="dexgrid-loader-clear-file" disabled>Limpiar archivo</button>
+            </div>
+            <span id="dexgrid-loader-file-name" class="dexgrid-loader-file-name" hidden></span>
+        </div>
+        <p class="dexgrid-loader-limits">
+            Límites PHP-FPM: archivo <strong><?= $this->escapeHtml($uploadMaxFilesize) ?></strong>,
+            solicitud <strong><?= $this->escapeHtml($postMaxSize) ?></strong>.
+            Límite del Loader: 32 MiB.
+        </p>
+        <label class="dexgrid-loader-ignore">
+            <input id="dexgrid-loader-ignore-empty" type="checkbox" checked>
+            Ignorar celdas vacías (no sobrescribir datos existentes con blancos; usa <code>__VACIAR__</code> para borrar un campo)
+        </label>
+        <div class="dexgrid-loader-footer">
+            <button type="button" class="button button-primary" id="dexgrid-loader-analyze">Analizar CSV</button>
+        </div>
+        <p id="dexgrid-loader-error" class="dexgrid-filter-error" role="alert" hidden></p>
+        <section id="dexgrid-loader-results" hidden>
+            <h3>Resultado del análisis</h3>
+            <p id="dexgrid-loader-summary"></p>
+            <div id="dexgrid-loader-warnings"></div>
+            <fieldset>
+                <legend>Columnas editables incluidas</legend>
+                <div id="dexgrid-loader-fields" class="dexgrid-loader-fields"></div>
+            </fieldset>
+            <label class="dexgrid-loader-mode">Modo del carrito
+                <select id="dexgrid-loader-cart-mode">
+                    <option value="merge">Combinar con carrito actual</option>
+                    <option value="replace">Reemplazar carrito actual</option>
+                </select>
+            </label>
+            <div class="dexgrid-loader-actions">
+                <button type="button" class="button button-primary" id="dexgrid-loader-load">Cargar 0 cursos al carrito</button>
+                <button type="button" class="button" id="dexgrid-loader-simulate">Cargar y simular (Dry-run)</button>
+            </div>
+        </section>
+    </dialog>
+    <script id="dexgrid-bootstrap" type="application/json"><?= $bootstrapJson ?></script>
+</section>
+<link rel="stylesheet" href="/modules/DexGrid/asset/vendor/tabulator/tabulator.min.css">
+<link rel="stylesheet" href="/modules/DexGrid/asset/css/dexgrid.css?v=<?= $this->escapeHtmlAttr($assetVersion('css/dexgrid.css')) ?>">
+<script src="/modules/DexGrid/asset/vendor/tabulator/tabulator.min.js" defer></script>
+<script src="/modules/DexGrid/asset/js/dexgrid.js?v=<?= $this->escapeHtmlAttr($assetVersion('js/dexgrid.js')) ?>" defer></script>

@@ -1,0 +1,17 @@
+{
+  "name": "cursodex/dexgrid",
+  "description": "Administrative course curation module for Omeka S",
+  "type": "omeka-module",
+  "license": "MIT",
+  "require": {
+    "php": "^8.2",
+    "ext-curl": "*",
+    "ext-zip": "*",
+    "ext-xmlwriter": "*"
+  },
+  "autoload": {
+    "psr-4": {
+      "DexGrid\\": "src/"
+    }
+  }
+}
