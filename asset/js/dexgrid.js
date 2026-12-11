@@ -620,6 +620,26 @@
         const value = String(cell.getValue() ?? "");
         return `<span class="dexgrid-truncate" title="${escapeHtml(value)}">${escapeHtml(value)}</span>`;
     };
+    const courseTitleFormatter = (cell) => {
+        const row = cell.getRow().getData();
+        const value = String(cell.getValue() ?? "");
+        const container = document.createElement("div");
+        const title = document.createElement("span");
+        title.className = "dexgrid-truncate";
+        title.title = value;
+        title.textContent = value;
+        container.append(title);
+        const itemId = Number(row.id);
+        if (Number.isSafeInteger(itemId) && itemId > 0) {
+            const link = document.createElement("a");
+            link.className = "dexgrid-profile-link";
+            link.href = `/admin/dex-profiles/item/${itemId}`;
+            link.textContent = "Ficha IA";
+            link.addEventListener("click", (event) => event.stopPropagation());
+            container.append(link);
+        }
+        return container;
+    };
     const keywordFormatter = (cell) => {
         const value = (cell.getValue() || []).join("; ");
         return `<span class="dexgrid-truncate" title="${escapeHtml(value)}">${escapeHtml(value)}</span>`;
@@ -768,14 +788,16 @@
 
             const context = proposal.analysis_context || {};
             const appendPreview = (label, value) => {
-                const text = String(value ?? "").trim();
-                if (!text) return;
+                const parts = Array.isArray(value)
+                    ? value.map((part) => String(part ?? "").trim()).filter(Boolean)
+                    : String(value ?? "").split(" • ").map((part) => part.trim()).filter(Boolean);
+                if (!parts.length) return;
                 const section = document.createElement("section");
                 section.className = "dexgrid-proposal-detail-section";
                 const title = document.createElement("h4");
                 title.textContent = label;
                 const list = document.createElement("ul");
-                text.split(" • ").map((part) => part.trim()).filter(Boolean).forEach((part) => {
+                parts.forEach((part) => {
                     const item = document.createElement("li");
                     item.textContent = part;
                     list.append(item);
@@ -783,7 +805,7 @@
                 section.append(title, list);
                 details.append(section);
             };
-            appendPreview("Temario", context.syllabus_preview);
+            appendPreview("Temario", context.syllabus_modules ?? context.syllabus_preview);
             appendPreview("Competencias", context.teaches_preview);
 
             if (context.evidence_quote) {
@@ -997,7 +1019,7 @@
             visible: visibleColumns.has("is_public"),
             ...dataColumnSettings.is_public,
         },
-        { title: "Título", field: "title", editor: "input", width: 230, minWidth: 230, maxWidth: 230, frozen: true, formatter: truncateFormatter },
+        { title: "Título", field: "title", editor: "input", width: 230, minWidth: 230, maxWidth: 230, frozen: true, formatter: courseTitleFormatter },
         { title: "Propuestas IA", field: "proposals", headerSort: false, width: 410, minWidth: 360, resizable: true, formatter: proposalFormatter, variableHeight: true },
         ...columnOptions.filter(({ field }) => field !== "is_public").map(({ field, label }) => ({
             title: label,

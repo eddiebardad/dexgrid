@@ -119,6 +119,7 @@ namespace {
                     $this->rows,
                     static fn ($row) => $row['status'] !== 'pending'
                         || $row['batch_id'] === $params['batch_id']
+                        || $row['batch_id'] === ($params['preserved_batch_id'] ?? null)
                 ));
                 return $before - count($this->rows);
             }
@@ -127,7 +128,7 @@ namespace {
                     if ($row['id'] === $params['id'] && $row['status'] === 'pending') {
                         $updated = $row;
                         foreach ($params as $key => $value) {
-                            if (array_key_exists($key, $updated)) {
+                            if ($key !== 'id') {
                                 $updated[$key] = $value;
                             }
                         }
@@ -309,6 +310,69 @@ namespace {
     check(
         array_column($identityConnection->rows, 'status') === ['dismissed', 'applied'],
         'prune_unseen_pending retains dismissed and applied rows'
+    );
+
+    $protectedHumanConnection = new FakeConnection();
+    $protectedHumanConnection->rows = [
+        [
+            'id' => 46,
+            'item_id' => 18,
+            'field_name' => 'category',
+            'status' => 'pending',
+            'batch_id' => 'dexprofiles_human_audit',
+            'base_hash' => ProposalStore::normHash('Fundamentos'),
+            'proposed_hash' => ProposalStore::normHash('Categoría curada'),
+        ],
+        [
+            'id' => 47,
+            'item_id' => 18,
+            'field_name' => 'level',
+            'status' => 'pending',
+            'batch_id' => 'batch_old',
+            'base_hash' => ProposalStore::normHash('Principiante'),
+            'proposed_hash' => ProposalStore::normHash('Intermedio'),
+        ],
+    ];
+    $protectedHumanStore = new TestableProposalStore($protectedHumanConnection);
+    $protectedHumanResult = $protectedHumanStore->importBatch([
+        'schema_version' => 'dexpaths.proposals.v1',
+        'batch_id' => 'batch_prune_human',
+        'proposals' => [proposal('Fundamentos', 'Nueva categoría')],
+    ], null, true);
+    check($protectedHumanResult['pruned_pending'] === 1, 'unseen external pending proposal is still pruned beside a protected human audit');
+    check(
+        count($protectedHumanConnection->rows) === 2
+        && $protectedHumanConnection->rows[0]['batch_id'] === 'dexprofiles_human_audit'
+        && $protectedHumanConnection->rows[0]['status'] === 'pending',
+        'prune_unseen_pending removed a pending DexProfiles human audit'
+    );
+
+    $replacedHumanConnection = new FakeConnection();
+    $replacedHumanConnection->rows[] = [
+        'id' => 48,
+        'item_id' => 17,
+        'field_name' => 'category',
+        'status' => 'pending',
+        'batch_id' => 'dexprofiles_human_audit',
+        'base_hash' => ProposalStore::normHash('Fundamentos'),
+        'proposed_hash' => ProposalStore::normHash('Nueva categoría'),
+        'rationale' => 'Rationale anterior',
+    ];
+    $replacedHumanStore = new TestableProposalStore($replacedHumanConnection);
+    $incomingReplacement = proposal('Fundamentos', 'Nueva categoría');
+    $incomingReplacement['rationale'] = 'Rationale actualizado';
+    $replacedHumanResult = $replacedHumanStore->importBatch([
+        'schema_version' => 'dexpaths.proposals.v1',
+        'batch_id' => 'batch_replaces_human',
+        'proposals' => [$incomingReplacement],
+    ], null, true);
+    check($replacedHumanResult['pruned_pending'] === 0, 'incoming DexPaths proposal did not replace the matching human proposal before pruning');
+    check(
+        count($replacedHumanConnection->rows) === 1
+        && $replacedHumanConnection->rows[0]['batch_id'] === 'batch_replaces_human'
+        && $replacedHumanConnection->rows[0]['proposed_value'] === 'Nueva categoría'
+        && $replacedHumanConnection->rows[0]['rationale'] === 'Rationale actualizado',
+        'matching incoming proposal did not replace the existing human audit row'
     );
 
     if (!class_exists(LifecyclePolicy::class)) {

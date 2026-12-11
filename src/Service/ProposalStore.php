@@ -196,9 +196,16 @@ SQL
             if ($pruneUnseenPending) {
                 $prunedPending = $this->connection->executeStatement(
                     "DELETE FROM dexgrid_ai_proposals "
-                    . "WHERE status = 'pending' AND batch_id <> :batch_id",
-                    ['batch_id' => $normalized['batch_id']],
-                    ['batch_id' => ParameterType::STRING]
+                    . "WHERE status = 'pending' AND batch_id <> :batch_id "
+                    . "AND batch_id <> :preserved_batch_id",
+                    [
+                        'batch_id' => $normalized['batch_id'],
+                        'preserved_batch_id' => 'dexprofiles_human_audit',
+                    ],
+                    [
+                        'batch_id' => ParameterType::STRING,
+                        'preserved_batch_id' => ParameterType::STRING,
+                    ]
                 );
             }
             $this->connection->commit();
