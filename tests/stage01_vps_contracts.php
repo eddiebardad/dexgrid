@@ -87,13 +87,19 @@ namespace {
                         && str_contains($sql, "status = 'dismissed'")
                         && $row['status'] === 'dismissed'
                         && $row['base_hash'] === $params['base_hash'];
+                    $sameDismissedIdentity = isset($params['batch_id'], $params['proposed_hash'])
+                        && str_contains($sql, 'batch_id = :batch_id')
+                        && str_contains($sql, "status = 'dismissed'")
+                        && $row['status'] === 'dismissed'
+                        && ($row['batch_id'] ?? null) === $params['batch_id']
+                        && ($row['proposed_hash'] ?? null) === $params['proposed_hash'];
                     $sameApplied = isset($params['proposed_hash'])
                         && ($row['status'] === 'applied'
                             || str_contains($sql, "status IN ('dismissed', 'applied')"))
                         && $row['proposed_hash'] === $params['proposed_hash'];
                     if ($row['item_id'] === $params['item_id']
                         && $row['field_name'] === $params['field_name']
-                        && ($baseDismissal || $sameApplied)) {
+                        && ($baseDismissal || $sameDismissedIdentity || $sameApplied)) {
                         return new FakeResult([['id' => $row['id']]]);
                     }
                 }
@@ -107,23 +113,56 @@ namespace {
 
         public function executeStatement(string $sql, array $params = [], array $types = []): int
         {
+            if (str_starts_with($sql, 'DELETE FROM dexgrid_ai_proposals')) {
+                $before = count($this->rows);
+                $this->rows = array_values(array_filter(
+                    $this->rows,
+                    static fn ($row) => $row['status'] !== 'pending'
+                        || $row['batch_id'] === $params['batch_id']
+                ));
+                return $before - count($this->rows);
+            }
             if (str_starts_with($sql, 'UPDATE dexgrid_ai_proposals')) {
-                foreach ($this->rows as &$row) {
+                foreach ($this->rows as $index => $row) {
                     if ($row['id'] === $params['id'] && $row['status'] === 'pending') {
+                        $updated = $row;
                         foreach ($params as $key => $value) {
-                            if (array_key_exists($key, $row)) {
-                                $row[$key] = $value;
+                            if (array_key_exists($key, $updated)) {
+                                $updated[$key] = $value;
                             }
                         }
+                        foreach ($this->rows as $otherIndex => $other) {
+                            if (
+                                $otherIndex !== $index
+                                && isset($updated['batch_id'], $updated['proposed_hash'])
+                                && ($other['item_id'] ?? null) === $updated['item_id']
+                                && ($other['field_name'] ?? null) === $updated['field_name']
+                                && ($other['batch_id'] ?? null) === $updated['batch_id']
+                                && ($other['proposed_hash'] ?? null) === $updated['proposed_hash']
+                            ) {
+                                throw new \RuntimeException('uniq_proposal_identity');
+                            }
+                        }
+                        $this->rows[$index] = $updated;
                     }
                 }
-                unset($row);
             }
             return 0;
         }
 
         public function insert(string $table, array $values, array $types = []): int
         {
+            foreach ($this->rows as $row) {
+                if (
+                    isset($values['batch_id'], $values['proposed_hash'])
+                    && ($row['item_id'] ?? null) === $values['item_id']
+                    && ($row['field_name'] ?? null) === $values['field_name']
+                    && ($row['batch_id'] ?? null) === $values['batch_id']
+                    && ($row['proposed_hash'] ?? null) === $values['proposed_hash']
+                ) {
+                    throw new \RuntimeException('uniq_proposal_identity');
+                }
+            }
             $values['id'] = count($this->rows) + 1;
             $this->rows[] = $values;
             return 1;
@@ -222,6 +261,55 @@ namespace {
     ]);
     check($changedBase['created'] === 1, 'changed base_hash allows a fresh pending proposal');
     check(end($changedConnection->rows)['status'] === 'pending', 'fresh changed-base proposal is pending');
+
+    $identityConnection = new FakeConnection();
+    $identityConnection->rows = [
+        [
+            'id' => 43,
+            'item_id' => 17,
+            'field_name' => 'category',
+            'status' => 'dismissed',
+            'batch_id' => 'batch_same_identity',
+            'base_hash' => ProposalStore::normHash('Fundamentos'),
+            'proposed_hash' => ProposalStore::normHash('Nueva categoría'),
+        ],
+        [
+            'id' => 44,
+            'item_id' => 18,
+            'field_name' => 'category',
+            'status' => 'applied',
+            'batch_id' => 'batch_applied',
+            'base_hash' => ProposalStore::normHash('Fundamentos'),
+            'proposed_hash' => ProposalStore::normHash('Categoría aplicada'),
+        ],
+        [
+            'id' => 45,
+            'item_id' => 17,
+            'field_name' => 'category',
+            'status' => 'pending',
+            'batch_id' => 'batch_stale',
+            'base_hash' => ProposalStore::normHash('Fundamentos anteriores'),
+            'proposed_hash' => ProposalStore::normHash('Categoría pendiente'),
+        ],
+    ];
+    $identityStore = new TestableProposalStore($identityConnection);
+    try {
+        $sameIdentity = $identityStore->importBatch([
+            'schema_version' => 'dexpaths.proposals.v1',
+            'batch_id' => 'batch_same_identity',
+            'proposals' => [proposal('Fundamentos actualizados', 'Nueva categoría')],
+        ], null, true);
+    } catch (\Throwable $exception) {
+        check(false, 'pruning import with changed base_hash cannot collide with dismissed identity: ' . $exception->getMessage());
+        $sameIdentity = ['created' => -1, 'dismissed_unchanged' => -1, 'pruned_pending' => -1];
+    }
+    check($sameIdentity['created'] === 0, 'same dismissed proposal identity is not recreated in its batch');
+    check($sameIdentity['dismissed_unchanged'] === 1, 'same identity remains dismissed when base_hash changes in the same batch');
+    check($sameIdentity['pruned_pending'] === 1, 'unseen pending proposal is pruned without removing resolved rows');
+    check(
+        array_column($identityConnection->rows, 'status') === ['dismissed', 'applied'],
+        'prune_unseen_pending retains dismissed and applied rows'
+    );
 
     if (!class_exists(LifecyclePolicy::class)) {
         check(false, 'LifecyclePolicy guards active public ItemLists and retired state');

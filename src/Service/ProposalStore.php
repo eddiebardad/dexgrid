@@ -143,7 +143,19 @@ SQL
                         'base_hash' => $proposal['base_hash'],
                     ]
                 )->fetchOne();
-                if ($appliedId !== false || $dismissedId !== false) {
+                $dismissedIdentityId = $this->connection->executeQuery(
+                    "SELECT id FROM dexgrid_ai_proposals "
+                    . "WHERE item_id = :item_id AND field_name = :field_name "
+                    . "AND batch_id = :batch_id AND proposed_hash = :proposed_hash "
+                    . "AND status = 'dismissed' LIMIT 1 FOR UPDATE",
+                    [
+                        'item_id' => $proposal['item_id'],
+                        'field_name' => $proposal['field_name'],
+                        'batch_id' => $proposal['batch_id'],
+                        'proposed_hash' => $proposal['proposed_hash'],
+                    ]
+                )->fetchOne();
+                if ($appliedId !== false || $dismissedId !== false || $dismissedIdentityId !== false) {
                     $dismissed++;
                     continue;
                 }
