@@ -345,7 +345,7 @@ SQL
 
     public static function normHash($value): string
     {
-        return hash('sha256', trim(str_replace("\r\n", "\n", (string) ($value ?? ''))));
+        return hash('sha256', preg_replace('/\s+/', ' ', trim((string) ($value ?? ''))));
     }
 
     public static function isStale(array $proposal, $currentValue): bool

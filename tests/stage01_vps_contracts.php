@@ -227,6 +227,11 @@ namespace {
         fwrite(STDOUT, "PASS: {$message}\n");
     }
 
+    check(
+        ProposalStore::normHash("  Fundamentals \n\t  basics  ") === hash('sha256', 'Fundamentals basics'),
+        'proposal hashes collapse internal whitespace before hashing'
+    );
+
     $connection = new FakeConnection();
     $connection->rows[] = [
         'id' => 41,
