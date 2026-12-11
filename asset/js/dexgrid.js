@@ -190,12 +190,16 @@
         keywords: "Keywords",
         description: "Descripción",
         is_public: "Visibilidad",
+        lifecycle_action: "Acción de ciclo de vida",
         delete: "Eliminación",
     };
     function humanValue(field, value) {
         if (field === "is_public") return value ? "Público" : "Privado";
         if (field === "delete") {
             return value === "deleted" ? "Eliminado" : value === "present" ? "Curso existente" : "(vacío)";
+        }
+        if (field === "lifecycle_action") {
+            return value === "tombstone_closed" ? "Registrar lápida del curso retirado" : String(value ?? "");
         }
         const values = [];
         const collect = (part) => {
@@ -874,7 +878,9 @@
                     === JSON.stringify(normalizeValue(field, proposal.proposed_value));
         }
         if (proposal.proposed_value === "tombstone_closed") {
-            return entry.action === "delete";
+            return entry.action === "update"
+                && entry.lifecycle_action === "tombstone_closed"
+                && entry.fields?.is_public === false;
         }
         if (proposal.proposed_value === "replace_retired_cohort") {
             const replacementId = String(proposal.analysis_context?.replaces_item_id || "");
@@ -901,11 +907,11 @@
                     ? [[String(row.id), "is_public", false]]
                     : proposedValue === "replace_retired_cohort"
                         ? [[String(row.id), "is_public", true]]
-                        : [];
+                        : proposedValue === "tombstone_closed"
+                            ? [[String(row.id), "is_public", false]]
+                            : [];
         if (proposedValue === "replace_retired_cohort") {
             expectedFields.push([String(proposal.analysis_context?.replaces_item_id || ""), "delete", true]);
-        } else if (proposedValue === "tombstone_closed") {
-            expectedFields.push([String(row.id), "delete", true]);
         }
         for (const [itemId, entry] of Object.entries(cart)) {
             const expected = expectedFields.find(([expectedId]) => expectedId === itemId);
@@ -930,6 +936,9 @@
             if (entry.action === "delete") {
                 if (!entry.proposal_refs) delete cart[itemId];
                 continue;
+            }
+            if (proposedValue === "tombstone_closed" && itemId === String(row.id)) {
+                delete entry.lifecycle_action;
             }
             const field = reference?.field === "lifecycle" ? "is_public" : reference?.field
                 || expected?.[1];
@@ -1896,6 +1905,7 @@
             item_id: Number(itemId),
             action: entry.action,
             fields: entry.fields || {},
+            ...(entry.lifecycle_action ? { lifecycle_action: entry.lifecycle_action } : {}),
         }));
     }
     function storedProposalReferences(entry) {
@@ -1941,7 +1951,11 @@
 
         const proposedValue = String(proposal.proposed_value || "");
         if (proposedValue === "tombstone_closed") {
-            return action === "delete" ? [String(row.id)] : [];
+            return action === "update"
+                && entry.lifecycle_action === "tombstone_closed"
+                && normalizeValue("is_public", fields.is_public) === false
+                ? [String(row.id)]
+                : [];
         }
         if (proposedValue === "publish_ready" || proposedValue === "unpublish_expired") {
             const expected = proposedValue === "publish_ready";
@@ -2199,15 +2213,20 @@
             }
             setField(row, "is_public", visibility, proposalRef, { save: false, update: false });
         } else if (action === "tombstone_closed") {
-            if (cart[itemId] && (cart[itemId].action !== "delete" || Object.keys(cart[itemId].fields || {}).length)) {
+            if (cart[itemId] && (
+                cart[itemId].action !== "update"
+                || Object.keys(cart[itemId].fields || {}).some((field) => field !== "is_public")
+                || (cart[itemId].lifecycle_action && cart[itemId].lifecycle_action !== "tombstone_closed")
+            )) {
                 showAlert("La lápida no se puede combinar con otros cambios del mismo curso.", "warning");
                 return false;
             }
             cart[itemId] = {
-                action: "delete",
-                fields: {},
-                before: {},
+                action: "update",
+                fields: { is_public: false },
+                before: { is_public: Boolean(row.is_public) },
                 title: String(row.title || ""),
+                lifecycle_action: "tombstone_closed",
                 proposal_refs: { [String(proposal.id)]: proposalRef },
             };
         } else if (action === "replace_retired_cohort") {
@@ -2440,12 +2459,16 @@
         dryRunButton.textContent = "Simulando…";
         dialog.showModal();
         try {
-            lastPreview = await postJson("dry-run", { changes: changesPayload() });
+            lastPreview = await postJson("dry-run", {
+                changes: changesPayload(),
+                proposal_refs: proposalRefsPayload(true),
+            });
             const priorityItems = lastPreview.items.filter((item) =>
-                item.action === "delete" || (item.errors || []).length
+                item.action === "delete" || item.lifecycle_action === "tombstone_closed" || (item.errors || []).length
             );
             const changedItems = lastPreview.items.filter((item) =>
-                item.action !== "delete" && !(item.errors || []).length && (item.diff || []).length
+                item.action !== "delete" && item.lifecycle_action !== "tombstone_closed"
+                && !(item.errors || []).length && (item.diff || []).length
             );
             const initialItems = changedItems.slice(0, 100);
             const remainingItems = changedItems.slice(100);

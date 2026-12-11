@@ -35,6 +35,8 @@ class IndexController extends AbstractActionController
         'source_url' => 'schema:url',
         'slug' => 'schema:alternateName',
         'canonical' => 'dcterms:identifier',
+        'itemlist_haspart' => 'schema:hasPart',
+        'itemlist_element' => 'schema:itemListElement',
         'publisher' => 'schema:publisher',
         'is_free' => 'schema:isAccessibleForFree',
     ];
@@ -44,6 +46,7 @@ class IndexController extends AbstractActionController
         'credential' => 'Cursodex — Credenciales y Acceso',
     ];
     private const RESOURCE_CLASS_TERM = 'schema:Course';
+    private const ITEM_LIST_RESOURCE_CLASS_TERM = 'schema:ItemList';
     private const LOADER_FIELD_LABELS = [
         'is_public' => 'Estado',
         'title' => 'Título',
@@ -84,6 +87,7 @@ class IndexController extends AbstractActionController
     private array $schemaPropertyIds = [];
     private array $customVocabularies = [];
     private ?int $resolvedResourceClassId = null;
+    private ?int $resolvedItemListClassId = null;
     private string $socketPath;
     private string $qualityCachePath;
     private string $tempDir;
@@ -200,7 +204,30 @@ class IndexController extends AbstractActionController
 
     public function dryRunAction()
     {
-        return $this->runnerPost('/dexgrid/dry-run', 200);
+        return $this->runnerPost('/dexgrid/dry-run', 200, function (array &$request): ?JsonModel {
+            $allowBreak = $request['allow_active_itemlist_break'] ?? false;
+            if (!is_bool($allowBreak)) {
+                return $this->jsonError(400, 'invalid_itemlist_override');
+            }
+            $proposalRefs = $request['proposal_refs'] ?? [];
+            if (!is_array($proposalRefs)) {
+                return $this->jsonError(400, 'invalid_proposal_request');
+            }
+            unset($request['allow_active_itemlist_break'], $request['proposal_refs']);
+            if ($proposalRefs) {
+                $proposalError = $this->prepareProposalApplication(
+                    $proposalRefs,
+                    $request['changes'] ?? null,
+                    false
+                );
+                if ($proposalError) {
+                    return $proposalError;
+                }
+            } elseif ($this->hasUnverifiedLifecycleMarker($request['changes'] ?? null)) {
+                return $this->jsonError(400, 'invalid_proposal_request');
+            }
+            return $this->activeItemListConflictResponse($request['changes'] ?? null, $allowBreak);
+        });
     }
 
     public function applyAction()
@@ -219,9 +246,24 @@ class IndexController extends AbstractActionController
         if (!$this->validCsrf()) {
             return $this->jsonError(403, 'csrf_token_invalid');
         }
+        $allowBreak = $request['allow_active_itemlist_break'] ?? false;
+        if (!is_bool($allowBreak)) {
+            return $this->jsonError(400, 'invalid_itemlist_override');
+        }
         $proposalRefs = $request['proposal_refs'] ?? [];
-        unset($request['proposal_refs']);
-        if ($proposalRefs !== []) {
+        if (!is_array($proposalRefs)) {
+            return $this->jsonError(400, 'invalid_proposal_request');
+        }
+        unset($request['proposal_refs'], $request['allow_active_itemlist_break']);
+        $mappingError = $this->mappingErrorResponse();
+        if ($mappingError) {
+            return $mappingError;
+        }
+        $itemListError = $this->activeItemListConflictResponse($request['changes'] ?? null, $allowBreak);
+        if ($itemListError) {
+            return $itemListError;
+        }
+        if ($proposalRefs) {
             $proposalError = $this->prepareProposalApplication(
                 $proposalRefs,
                 $request['changes'] ?? null
@@ -229,6 +271,8 @@ class IndexController extends AbstractActionController
             if ($proposalError) {
                 return $proposalError;
             }
+        } elseif ($this->hasUnverifiedLifecycleMarker($request['changes'] ?? null)) {
+            return $this->jsonError(400, 'invalid_proposal_request');
         }
         $identity = $this->identity();
         $name = method_exists($identity, 'getName') ? trim((string) $identity->getName()) : '';
@@ -237,10 +281,6 @@ class IndexController extends AbstractActionController
         $request['actor'] = $name ?: ($email ?: $userId);
         if ($request['actor'] === '') {
             return $this->jsonError(500, 'actor_unavailable');
-        }
-        $mappingError = $this->mappingErrorResponse();
-        if ($mappingError) {
-            return $mappingError;
         }
         return $this->callRunner('/dexgrid/apply', $request, 202);
     }
@@ -634,7 +674,7 @@ class IndexController extends AbstractActionController
         }
     }
 
-    private function prepareProposalApplication($rawRefs, $rawChanges): ?JsonModel
+    private function prepareProposalApplication($rawRefs, $rawChanges, bool $markPrepared = true): ?JsonModel
     {
         try {
             $refs = $this->normalizeProposalRefs($rawRefs);
@@ -674,7 +714,9 @@ class IndexController extends AbstractActionController
                     $proposal['proposal_kind'] === 'field'
                     && hash_equals((string) $proposal['proposed_hash'], ProposalStore::normHash($current))
                 ) {
-                    $this->proposalStore->markResolved((int) $proposal['id']);
+                    if ($markPrepared) {
+                        $this->proposalStore->markResolved((int) $proposal['id']);
+                    }
                     return $this->jsonError(409, 'proposal_already_current');
                 }
                 $stale = ProposalStore::isStale($proposal, $current);
@@ -713,8 +755,10 @@ class IndexController extends AbstractActionController
             if (!$this->changesMatchExpected($rawChanges, $expected)) {
                 return $this->jsonError(400, 'proposal_changes_do_not_match');
             }
-            foreach ($preparedValues as $proposalId => $currentValue) {
-                $this->proposalStore->markPrepared($proposalId, $currentValue);
+            if ($markPrepared) {
+                foreach ($preparedValues as $proposalId => $currentValue) {
+                    $this->proposalStore->markPrepared($proposalId, $currentValue);
+                }
             }
             return null;
         } catch (\InvalidArgumentException $exception) {
@@ -851,7 +895,14 @@ class IndexController extends AbstractActionController
             if (($context['enrollment_open'] ?? null) !== false && !$expired) {
                 return $this->jsonError(409, 'proposal_tombstone_requires_closed_course');
             }
-            $this->expectProposalChange($expected, $itemId, 'delete', []);
+            $tombstoneChange = \DexGrid\Service\LifecyclePolicy::tombstoneClosedChange($itemId);
+            $this->expectProposalChange(
+                $expected,
+                $itemId,
+                $tombstoneChange['action'],
+                $tombstoneChange['fields']
+            );
+            $expected[$itemId]['lifecycle_action'] = $tombstoneChange['lifecycle_action'];
             return null;
         }
         return $this->jsonError(400, 'unsupported_proposal_lifecycle');
@@ -881,6 +932,7 @@ class IndexController extends AbstractActionController
             $actual[$itemId] = [
                 'action' => $change['action'] ?? 'update',
                 'fields' => $fields,
+                'lifecycle_action' => $change['lifecycle_action'] ?? null,
             ];
         }
         ksort($actual);
@@ -895,6 +947,7 @@ class IndexController extends AbstractActionController
             ksort($expectedFields);
             if (
                 ($actual[$itemId]['action'] ?? null) !== $change['action']
+                || ($actual[$itemId]['lifecycle_action'] ?? null) !== ($change['lifecycle_action'] ?? null)
                 || $actualFields !== $expectedFields
             ) {
                 return false;
@@ -1002,7 +1055,12 @@ class IndexController extends AbstractActionController
                 && in_array($proposal['field_name'], $row['fields'] ?? [], true);
         }
         if ($action === 'tombstone_closed') {
-            return is_array($row) && !empty($row['applied']) && ($row['action'] ?? null) === 'delete';
+            return is_array($row)
+                && !empty($row['applied'])
+                && empty($row['error'])
+                && ($row['action'] ?? null) === 'update'
+                && ($row['lifecycle_action'] ?? null) === 'tombstone_closed'
+                && in_array('is_public', $row['fields'] ?? [], true);
         }
         if (in_array($action, ['publish_ready', 'unpublish_expired'], true)) {
             return is_array($row)
@@ -1045,7 +1103,7 @@ class IndexController extends AbstractActionController
             return ($current['lifecycle'] ?? null) === 'private';
         }
         if ($action === 'tombstone_closed') {
-            return $current === null;
+            return ($current['lifecycle'] ?? null) === 'private';
         }
         if ($action === 'replace_retired_cohort') {
             $context = ProposalStore::decodeJsonField(
@@ -1108,7 +1166,67 @@ class IndexController extends AbstractActionController
         return new JsonModel(['dismissed' => $dismissed, 'apply_group_id' => $proposal['apply_group_id']]);
     }
 
-    private function runnerPost(string $path, int $successStatus)
+    private function activeItemListConflictResponse($rawChanges, bool $allowBreak): ?JsonModel
+    {
+        if ($allowBreak || !is_array($rawChanges)) {
+            return null;
+        }
+        try {
+            if (!\DexGrid\Service\LifecyclePolicy::privateTransitionItemIds($rawChanges)) {
+                return null;
+            }
+            $conflicts = \DexGrid\Service\LifecyclePolicy::publicItemListConflicts(
+                $this->connection,
+                $rawChanges,
+                $this->itemListClassId(),
+                [$this->propertyId('itemlist_haspart'), $this->propertyId('itemlist_element')],
+                false
+            );
+        } catch (\InvalidArgumentException $exception) {
+            return $this->jsonError(400, 'invalid_request');
+        } catch (\Doctrine\DBAL\Exception | \RuntimeException $exception) {
+            error_log('DexGrid ItemList protection failed: ' . get_class($exception));
+            return $this->jsonError(503, 'active_itemlist_protection_unavailable');
+        }
+        if (!$conflicts) {
+            return null;
+        }
+        $affected = [];
+        foreach ($conflicts as $itemId => $lists) {
+            foreach ($lists as $list) {
+                $affected[] = [
+                    'item_id' => (int) $itemId,
+                    'itemlist_id' => $list['id'],
+                    'title' => $list['title'] !== '' ? $list['title'] : '(Ruta sin título)',
+                ];
+            }
+        }
+        $first = $affected[0];
+        $model = $this->jsonError(409, 'active_public_itemlist_break_blocked');
+        $model->setVariable('message', sprintf(
+            'El curso %d pertenece a la ruta pública «%s» (ID %d).',
+            $first['item_id'],
+            $first['title'],
+            $first['itemlist_id']
+        ));
+        $model->setVariable('itemlists', $affected);
+        return $model;
+    }
+
+    private function hasUnverifiedLifecycleMarker($rawChanges): bool
+    {
+        if (!is_array($rawChanges)) {
+            return false;
+        }
+        foreach ($rawChanges as $change) {
+            if (is_array($change) && array_key_exists('lifecycle_action', $change)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function runnerPost(string $path, int $successStatus, ?callable $preflight = null)
     {
         if (!$this->authorized()) {
             return $this->forbidden();
@@ -1123,6 +1241,12 @@ class IndexController extends AbstractActionController
         $mappingError = $this->mappingErrorResponse();
         if ($mappingError) {
             return $mappingError;
+        }
+        if ($preflight !== null) {
+            $preflightError = $preflight($request);
+            if ($preflightError) {
+                return $preflightError;
+            }
         }
         return $this->callRunner($path, $request, $successStatus);
     }
@@ -2354,16 +2478,29 @@ class IndexController extends AbstractActionController
         if ($this->resolvedResourceClassId !== null) {
             return $this->resolvedResourceClassId;
         }
+        return $this->resolvedResourceClassId = $this->resolveResourceClassId(self::RESOURCE_CLASS_TERM);
+    }
+
+    private function itemListClassId(): int
+    {
+        if ($this->resolvedItemListClassId !== null) {
+            return $this->resolvedItemListClassId;
+        }
+        return $this->resolvedItemListClassId = $this->resolveResourceClassId(self::ITEM_LIST_RESOURCE_CLASS_TERM);
+    }
+
+    private function resolveResourceClassId(string $term): int
+    {
         $ids = $this->connection->executeQuery(
             'SELECT rc.id FROM resource_class rc '
             . 'INNER JOIN vocabulary v ON v.id=rc.vocabulary_id '
             . 'WHERE CONCAT(v.prefix, \':\', rc.local_name)=:term',
-            ['term' => self::RESOURCE_CLASS_TERM]
+            ['term' => $term]
         )->fetchFirstColumn();
         if (count($ids) !== 1 || !ctype_digit((string) $ids[0]) || (int) $ids[0] < 1) {
             throw new \RuntimeException('Required resource class is unavailable.');
         }
-        return $this->resolvedResourceClassId = (int) $ids[0];
+        return (int) $ids[0];
     }
 
     private function requestedExportColumns(array $query): array
@@ -2753,6 +2890,8 @@ class IndexController extends AbstractActionController
     {
         return [
             'private' => 'r.is_public = 0',
+            'private_draft' => \DexGrid\Service\LifecyclePolicy::privateDraftCondition(),
+            'private_retired' => \DexGrid\Service\LifecyclePolicy::privateRetiredCondition(),
             'uncategorized' => 'COALESCE(q.has_category, 0) = 0',
             'no_description' => 'COALESCE(q.has_description, 0) = 0',
             'placeholder_null' => $this->placeholderNullCondition(),
@@ -2793,6 +2932,8 @@ class IndexController extends AbstractActionController
             "EXISTS (SELECT 1 FROM value qv WHERE qv.resource_id=r.id AND qv.property_id=$property AND qv.type='$type' AND qv.value<>'')";
         return match ($quality) {
             'private' => 'r.is_public = 0',
+            'private_draft' => \DexGrid\Service\LifecyclePolicy::privateDraftCondition(),
+            'private_retired' => \DexGrid\Service\LifecyclePolicy::privateRetiredCondition(),
             'uncategorized' => 'NOT ' . $exists($this->propertyId('category'), $this->customVocabularyType('category')),
             'no_description' => '(NOT ' . $exists($this->propertyId('description'), 'literal')
                 . ' AND NOT ' . $exists($this->propertyId('description_dc'), 'literal') . ')',

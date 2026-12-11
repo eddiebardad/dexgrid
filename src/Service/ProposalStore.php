@@ -121,10 +121,10 @@ SQL
         $this->connection->beginTransaction();
         try {
             foreach ($normalized['proposals'] as $proposal) {
-                $dismissedId = $this->connection->executeQuery(
+                $appliedId = $this->connection->executeQuery(
                     "SELECT id FROM dexgrid_ai_proposals "
                     . "WHERE item_id = :item_id AND field_name = :field_name "
-                    . "AND proposed_hash = :proposed_hash AND status IN ('dismissed', 'applied') "
+                    . "AND proposed_hash = :proposed_hash AND status = 'applied' "
                     . "LIMIT 1 FOR UPDATE",
                     [
                         'item_id' => $proposal['item_id'],
@@ -132,7 +132,18 @@ SQL
                         'proposed_hash' => $proposal['proposed_hash'],
                     ]
                 )->fetchOne();
-                if ($dismissedId !== false) {
+                $dismissedId = $this->connection->executeQuery(
+                    "SELECT id FROM dexgrid_ai_proposals "
+                    . "WHERE item_id = :item_id AND field_name = :field_name "
+                    . "AND base_hash = :base_hash AND status = 'dismissed' "
+                    . "LIMIT 1 FOR UPDATE",
+                    [
+                        'item_id' => $proposal['item_id'],
+                        'field_name' => $proposal['field_name'],
+                        'base_hash' => $proposal['base_hash'],
+                    ]
+                )->fetchOne();
+                if ($appliedId !== false || $dismissedId !== false) {
                     $dismissed++;
                     continue;
                 }

@@ -7,6 +7,7 @@ use Omeka\Module\AbstractModule;
 use DexGrid\Service\ProposalStore;
 
 require_once __DIR__ . '/src/Service/ProposalStore.php';
+require_once __DIR__ . '/src/Service/LifecyclePolicy.php';
 
 class Module extends AbstractModule
 {
