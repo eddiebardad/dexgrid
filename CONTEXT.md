@@ -1,5 +1,15 @@
 # DexGrid module context
 
+`ProposalStore::importBatch` preserves records with human provenance in
+`dexprofiles_human_audit`; generated batches must not overwrite or prune those
+records. The human audit stream is a protected input to import and
+`pruneUnseenPending`, not a derived proposal cache.
+
+`ProposalStore::importBatch` preserves records with human provenance in
+`dexprofiles_human_audit`; generated batches must not overwrite or prune those
+records. The human audit stream is a protected input to import and
+`pruneUnseenPending`, not a derived proposal cache.
+
 ## Inputs
 
 - Omeka S 4.x request, current administrative identity, and valid CSRF token.

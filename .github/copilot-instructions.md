@@ -17,3 +17,13 @@
   Runner IPC operations; never write catalog rows directly.
 - Keep all configuration and runtime artifacts outside this distributable
   module. Preserve Tabulator's bundled license.
+- Preserve human-originated proposals in `dexprofiles_human_audit` during
+  `ProposalStore::importBatch` and unseen-pending pruning. Incoming generated
+  batches must not replace or reopen human records.
+- Keep package-only documentation and tests out of `public_html/modules/DexGrid`;
+  deploy only the established runtime package contents.
+- Preserve human-originated proposals in `dexprofiles_human_audit` during
+  `ProposalStore::importBatch` and unseen-pending pruning. Incoming generated
+  batches must not replace or reopen human records.
+- Keep package-only documentation and tests out of `public_html/modules/DexGrid`;
+  deploy only the established runtime package contents.

@@ -23,3 +23,17 @@
   private catalog exports, or VPS identifiers to the package.
 - Keep the bundled Tabulator license and copyright notice with its vendored
   assets.
+- Preserve human proposal records identified by `dexprofiles_human_audit` in
+  `ProposalStore::importBatch`; incoming machine batches must not overwrite,
+  prune or reopen human-originated records.
+- Keep pending proposals in staging only. Import, dismissal and preview do not
+  write catalog data; apply remains a reviewed Runner IPC job.
+- Do not copy `AGENTS.md`, `CONTEXT.md`, `README.md`, `.github`, `tests`,
+  `.git`, `composer.json` or `LICENSE` into the runtime module package.
+- Preserve human proposal records identified by `dexprofiles_human_audit` in
+  `ProposalStore::importBatch`; incoming machine batches must not overwrite,
+  prune or reopen human-originated records.
+- Keep pending proposals in staging only. Import, dismissal and preview do not
+  write catalog data; apply remains a reviewed Runner IPC job.
+- Do not copy `AGENTS.md`, `CONTEXT.md`, `README.md`, `.github`, `tests`,
+  `.git`, `composer.json` or `LICENSE` into the runtime module package.

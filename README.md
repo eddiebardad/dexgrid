@@ -102,6 +102,15 @@ The prior-curation indicator is inferred from retained DexGrid batch history;
 direct edits made outside DexGrid are not recorded by the existing history
 contract and therefore cannot be identified by this indicator.
 
+## Human proposal preservation
+
+`ProposalStore::importBatch` protects human-originated records in
+`dexprofiles_human_audit`. A subsequent machine-generated proposal batch must
+not replace, prune or reopen those human records. Keep the audit origin and the
+proposal state separate from catalog writes; importing is staging only. This
+preservation contract also applies to unseen-pending pruning and any
+idempotency/deduplication changes.
+
 ## Third-party assets
 
 Tabulator 6.3.1 is included under `asset/vendor/tabulator/`. Its MIT license and
@@ -119,4 +128,13 @@ The `Propuestas IA` column starts at 410 px, is resizable, wraps content and nor
 
 The HTTPS integration endpoint is `POST /admin/dexgrid-api/proposals`. Its route sets `__KEYAUTH__=true`, `__ADMIN__=false`, and does not set `__API__`, so Omeka key auth runs without the `/admin` login redirect. `ProposalsController` returns JSON directly. The envelope is `schema_version: "dexpaths.proposals.v1"` (`ProposalBatch v1`); pending entries are staged in `dexgrid_ai_proposals` and do not write catalog rows.
 
-`dexpaths` is an external proposal producer in this VPS inventory. Its integration contract uses the CINE-F 17-category rubric, Span-Level Guard, and cohort detection; all route sequencing and `schema:ItemList` publication remain subject to human review. Keep route URLs separate from `/item/{id}` and CleanUrl `/curso/{slug}`.
+`dexpaths` is an external proposal producer. Its integration contract uses the CINE-F 17-category rubric, Span-Level Guard, and cohort detection; all route sequencing and `schema:ItemList` publication remain subject to human review. Keep route URLs separate from `/item/{id}` and CleanUrl `/curso/{slug}`.
+
+## Human proposal preservation
+
+`ProposalStore::importBatch` protects human-originated records in
+`dexprofiles_human_audit`. A subsequent machine-generated proposal batch must
+not replace, prune or reopen those human records. Keep the audit origin and the
+proposal state separate from catalog writes; importing is staging only. This
+preservation contract also applies to unseen-pending pruning and any
+idempotency/deduplication changes.
