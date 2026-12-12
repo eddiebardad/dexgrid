@@ -68,6 +68,14 @@ class ProposalsController extends AbstractActionController
         if (!is_array($payload) || array_is_list($payload)) {
             return $this->jsonResponse(400, ['error' => 'invalid_proposal_batch']);
         }
+        $pruneUnseenPending = false;
+        if (array_key_exists('prune_unseen_pending', $payload)) {
+            if (!is_bool($payload['prune_unseen_pending'])) {
+                return $this->jsonResponse(400, ['error' => 'invalid_prune_unseen_pending']);
+            }
+            $pruneUnseenPending = $payload['prune_unseen_pending'];
+            unset($payload['prune_unseen_pending']);
+        }
 
         try {
             $this->proposalStore->ensureSchema();
@@ -76,7 +84,8 @@ class ProposalsController extends AbstractActionController
                 function (int $itemId): bool {
                     $item = $this->entityManager->find(Item::class, $itemId);
                     return $item !== null && $this->acl->userIsAllowed($item, 'update');
-                }
+                },
+                $pruneUnseenPending
             );
             return $this->jsonResponse(200, ['status' => 'accepted'] + $result);
         } catch (\DomainException $exception) {

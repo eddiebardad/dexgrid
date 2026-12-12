@@ -1413,3 +1413,17 @@ dialog::backdrop {
         flex-direction: column;
     }
 }
+.dexgrid-profile-link {
+    display: block;
+    width: fit-content;
+    margin-top: .15rem;
+    color: #1d4ed8;
+    font-size: .78rem;
+    line-height: 1.2;
+    text-decoration: none;
+}
+
+.dexgrid-profile-link:hover,
+.dexgrid-profile-link:focus {
+    text-decoration: underline;
+}

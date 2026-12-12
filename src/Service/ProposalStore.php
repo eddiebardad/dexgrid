@@ -79,7 +79,11 @@ SQL
         $this->schemaReady = true;
     }
 
-    public function importBatch(array $batch, ?callable $authorizeItem = null): array
+    public function importBatch(
+        array $batch,
+        ?callable $authorizeItem = null,
+        bool $pruneUnseenPending = false
+    ): array
     {
         $this->ensureSchema();
         $normalized = $this->validateBatch($batch);
@@ -112,14 +116,31 @@ SQL
         $created = 0;
         $updated = 0;
         $dismissed = 0;
+        $prunedPending = 0;
         $now = $this->now();
         $this->connection->beginTransaction();
         try {
             foreach ($normalized['proposals'] as $proposal) {
-                $dismissedId = $this->connection->executeQuery(
+                if ($normalized['batch_id'] !== 'dexprofiles_human_audit') {
+                    $humanPendingId = $this->connection->executeQuery(
+                        "SELECT id FROM dexgrid_ai_proposals "
+                        . "WHERE item_id = :item_id AND field_name = :field_name "
+                        . "AND batch_id = 'dexprofiles_human_audit' AND status = 'pending' "
+                        . "LIMIT 1 FOR UPDATE",
+                        [
+                            'item_id' => $proposal['item_id'],
+                            'field_name' => $proposal['field_name'],
+                        ]
+                    )->fetchOne();
+                    if ($humanPendingId !== false) {
+                        $dismissed++;
+                        continue;
+                    }
+                }
+                $appliedId = $this->connection->executeQuery(
                     "SELECT id FROM dexgrid_ai_proposals "
                     . "WHERE item_id = :item_id AND field_name = :field_name "
-                    . "AND proposed_hash = :proposed_hash AND status IN ('dismissed', 'applied') "
+                    . "AND proposed_hash = :proposed_hash AND status = 'applied' "
                     . "LIMIT 1 FOR UPDATE",
                     [
                         'item_id' => $proposal['item_id'],
@@ -127,7 +148,30 @@ SQL
                         'proposed_hash' => $proposal['proposed_hash'],
                     ]
                 )->fetchOne();
-                if ($dismissedId !== false) {
+                $dismissedId = $this->connection->executeQuery(
+                    "SELECT id FROM dexgrid_ai_proposals "
+                    . "WHERE item_id = :item_id AND field_name = :field_name "
+                    . "AND base_hash = :base_hash AND status = 'dismissed' "
+                    . "LIMIT 1 FOR UPDATE",
+                    [
+                        'item_id' => $proposal['item_id'],
+                        'field_name' => $proposal['field_name'],
+                        'base_hash' => $proposal['base_hash'],
+                    ]
+                )->fetchOne();
+                $dismissedIdentityId = $this->connection->executeQuery(
+                    "SELECT id FROM dexgrid_ai_proposals "
+                    . "WHERE item_id = :item_id AND field_name = :field_name "
+                    . "AND batch_id = :batch_id AND proposed_hash = :proposed_hash "
+                    . "AND status = 'dismissed' LIMIT 1 FOR UPDATE",
+                    [
+                        'item_id' => $proposal['item_id'],
+                        'field_name' => $proposal['field_name'],
+                        'batch_id' => $proposal['batch_id'],
+                        'proposed_hash' => $proposal['proposed_hash'],
+                    ]
+                )->fetchOne();
+                if ($appliedId !== false || $dismissedId !== false || $dismissedIdentityId !== false) {
                     $dismissed++;
                     continue;
                 }
@@ -165,6 +209,21 @@ SQL
                 ]);
                 $created++;
             }
+            if ($pruneUnseenPending) {
+                $prunedPending = $this->connection->executeStatement(
+                    "DELETE FROM dexgrid_ai_proposals "
+                    . "WHERE status = 'pending' AND batch_id <> :batch_id "
+                    . "AND batch_id <> :preserved_batch_id",
+                    [
+                        'batch_id' => $normalized['batch_id'],
+                        'preserved_batch_id' => 'dexprofiles_human_audit',
+                    ],
+                    [
+                        'batch_id' => ParameterType::STRING,
+                        'preserved_batch_id' => ParameterType::STRING,
+                    ]
+                );
+            }
             $this->connection->commit();
         } catch (\Throwable $exception) {
             if ($this->connection->getTransactionNestingLevel() > 0) {
@@ -177,6 +236,7 @@ SQL
             'created' => $created,
             'updated' => $updated,
             'dismissed_unchanged' => $dismissed,
+            'pruned_pending' => $prunedPending,
         ];
     }
 
@@ -301,7 +361,7 @@ SQL
 
     public static function normHash($value): string
     {
-        return hash('sha256', trim(str_replace("\r\n", "\n", (string) ($value ?? ''))));
+        return hash('sha256', preg_replace('/\s+/', ' ', trim((string) ($value ?? ''))));
     }
 
     public static function isStale(array $proposal, $currentValue): bool

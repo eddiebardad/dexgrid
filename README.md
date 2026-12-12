@@ -72,8 +72,10 @@ The accepted JSON envelope is
 Imports are limited to 8 MiB, 3,217 course items and 12,868 proposals. Course
 references must resolve to `schema:Course`; categories are read from the
 canonical CustomVocab at runtime and levels are exactly `Principiante`,
-`Intermedio` or `Avanzado`. Dismissed values are remembered by item, field and
-proposed hash and are not reopened by later imports.
+`Intermedio` or `Avanzado`. A dismissed proposal is not reopened while its item,
+field and `base_hash` (the current Omeka value at dismissal) are unchanged,
+even if a later batch changes its rationale or proposed value. A changed base
+hash permits a new pending proposal.
 
 Administrators can upload a `.json` file from the DexGrid page (session and
 CSRF protected), or send the batch over HTTPS to
@@ -83,7 +85,12 @@ key-auth mechanism; never embed them in code, batch files or logs.
 
 Proposal actions are added to the normal DexGrid cart. The server verifies the
 base hash, current item state, canonical vocabulary, lifecycle preconditions
-and proposal-to-cart mapping before the existing Dry-run/Apply flow. Stale or
+and proposal-to-cart mapping during both Dry-run and Apply. Private transitions
+are blocked when the course belongs to a public `schema:ItemList`, unless an
+explicit `allow_active_itemlist_break: true` override is supplied. The
+`tombstone_closed` lifecycle action is an update to private visibility plus a
+Runner tombstone record; it never deletes the Omeka resource, and rollback
+restores visibility and removes that tombstone. Stale or
 previously curated fields are excluded from bulk acceptance; only a
 single-proposal confirmation may force them. Catalog writes and undo continue
 through Runner's existing Apply and rollback endpoints. Successful proposals
@@ -106,7 +113,7 @@ The DexGrid module is distributed under the MIT License; see `LICENSE`.
 
 ## Current Cursodex workflow
 
-The production UI starts with nine compact filters and a single-line toolbar on wide screens. Custom filters are collapsed until opened; the four AI bulk actions appear only when rows are selected. CSS and JavaScript URLs include the asset `filemtime` to avoid stale frontend bundles.
+The production UI starts with nine compact primary filters and a single-line toolbar on wide screens; quick quality filters also distinguish private drafts from courses retired by an applied lifecycle proposal. Custom filters are collapsed until opened; the four AI bulk actions appear only when rows are selected. CSS and JavaScript URLs include the asset `filemtime` to avoid stale frontend bundles.
 
 The `Propuestas IA` column starts at 410 px, is resizable, wraps content and normalizes row height when proposal details open. Before cart confirmation, `dexgrid.js` reloads the pending proposals for cart item IDs and reconciles proposal references. This supports carts restored from older localStorage formats without trusted references; the server still validates each proposal against the change payload.
 
