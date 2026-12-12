@@ -121,6 +121,22 @@ SQL
         $this->connection->beginTransaction();
         try {
             foreach ($normalized['proposals'] as $proposal) {
+                if ($normalized['batch_id'] !== 'dexprofiles_human_audit') {
+                    $humanPendingId = $this->connection->executeQuery(
+                        "SELECT id FROM dexgrid_ai_proposals "
+                        . "WHERE item_id = :item_id AND field_name = :field_name "
+                        . "AND batch_id = 'dexprofiles_human_audit' AND status = 'pending' "
+                        . "LIMIT 1 FOR UPDATE",
+                        [
+                            'item_id' => $proposal['item_id'],
+                            'field_name' => $proposal['field_name'],
+                        ]
+                    )->fetchOne();
+                    if ($humanPendingId !== false) {
+                        $dismissed++;
+                        continue;
+                    }
+                }
                 $appliedId = $this->connection->executeQuery(
                     "SELECT id FROM dexgrid_ai_proposals "
                     . "WHERE item_id = :item_id AND field_name = :field_name "

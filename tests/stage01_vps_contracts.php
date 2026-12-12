@@ -361,6 +361,7 @@ namespace {
         'batch_id' => 'dexprofiles_human_audit',
         'base_hash' => ProposalStore::normHash('Fundamentos'),
         'proposed_hash' => ProposalStore::normHash('Nueva categoría'),
+        'proposed_value' => 'Nueva categoría',
         'rationale' => 'Rationale anterior',
     ];
     $replacedHumanStore = new TestableProposalStore($replacedHumanConnection);
@@ -371,13 +372,13 @@ namespace {
         'batch_id' => 'batch_replaces_human',
         'proposals' => [$incomingReplacement],
     ], null, true);
-    check($replacedHumanResult['pruned_pending'] === 0, 'incoming DexPaths proposal did not replace the matching human proposal before pruning');
+    check($replacedHumanResult['pruned_pending'] === 0, 'incoming DexPaths proposal is preserved without pruning human audit');
     check(
         count($replacedHumanConnection->rows) === 1
-        && $replacedHumanConnection->rows[0]['batch_id'] === 'batch_replaces_human'
+        && $replacedHumanConnection->rows[0]['batch_id'] === 'dexprofiles_human_audit'
         && $replacedHumanConnection->rows[0]['proposed_value'] === 'Nueva categoría'
-        && $replacedHumanConnection->rows[0]['rationale'] === 'Rationale actualizado',
-        'matching incoming proposal did not replace the existing human audit row'
+        && $replacedHumanConnection->rows[0]['rationale'] === 'Rationale anterior',
+        'matching incoming proposal replaced the existing human audit row'
     );
 
     if (!class_exists(LifecyclePolicy::class)) {
