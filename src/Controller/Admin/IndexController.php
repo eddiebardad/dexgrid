@@ -88,6 +88,7 @@ class IndexController extends AbstractActionController
     private array $customVocabularies = [];
     private ?int $resolvedResourceClassId = null;
     private ?int $resolvedItemListClassId = null;
+    private ?bool $dexProfilesAuditReady = null;
     private string $socketPath;
     private string $qualityCachePath;
     private string $tempDir;
@@ -1859,7 +1860,9 @@ class IndexController extends AbstractActionController
                 $plan['types']
             )->fetchOne();
         $pageRows = $this->fetchResourceRows($plan, $perPage, ($page - 1) * $perPage);
-        $items = $this->attachProposals($this->hydrateItems($pageRows));
+        $items = $this->attachAuditSignals(
+            $this->attachProposals($this->hydrateItems($pageRows))
+        );
         return [
             'data' => $items,
             'last_page' => max(1, (int) ceil($total / $perPage)),
@@ -1983,6 +1986,8 @@ class IndexController extends AbstractActionController
                     . "AND p.proposed_value IN ('tombstone_closed','unpublish_expired')",
                 'replacement' => "p.status='pending' AND p.proposal_kind='lifecycle' "
                     . "AND p.proposed_value='replace_retired_cohort'",
+                'category_consensus' => $this->categoryConsensusSqlCondition(true),
+                'category_divergent' => $this->categoryConsensusSqlCondition(false),
             ];
             if (!isset($proposalConditions[$proposalFilter])) {
                 throw new \InvalidArgumentException('Invalid proposal filter.');
@@ -3174,6 +3179,150 @@ class IndexController extends AbstractActionController
             unset($proposal['diff_ops_json'], $proposal['analysis_context_json']);
             $proposal['current_value_now'] = $currentValue;
             $items[$index]['proposals'][] = $proposal;
+        }
+        return $items;
+    }
+
+    private const CATEGORY_ISCED_MAP = [
+        "Administraci\u{00F3}n de Empresas y Derecho" => ["0311", "0411", "0412", "0413", "0414", "0415", "0416", "0417", "0421"],
+        "Artes, Dise\u{00F1}o y Humanidades" => ["0211", "0212", "0213", "0214", "0215", "0221", "0222", "0223", "0232", "0731"],
+        "Ciencia de Datos e Inteligencia Artificial" => ["0541", "0542", "0612", "0613"],
+        "Ciencias Naturales, Matem\u{00E1}ticas y Estad\u{00ED}stica" => ["0021", "0511", "0512", "0521", "0522", "0531", "0532", "0533", "0541", "0542"],
+        "Ciencias Sociales, Periodismo e Informaci\u{00F3}n" => ["0311", "0312", "0313", "0314", "0321", "0322", "0923"],
+        "Competencias Digitales y Ofim\u{00E1}tica" => ["0011", "0415", "0611"],
+        "Desarrollo Personal y Habilidades Transversales" => ["0031", "0313", "0417"],
+        "Educaci\u{00F3}n y Pedagog\u{00ED}a" => ["0111", "0112", "0113", "0114", "0922"],
+        "Hosteler\u{00ED}a, Turismo y Servicios" => ["1011", "1012", "1013", "1015", "1031", "1032", "1041"],
+        "Idiomas" => ["0231", "0232"],
+        "Ingenier\u{00ED}a, Industria y Construcci\u{00F3}n" => ["0711", "0712", "0713", "0714", "0715", "0716", "0721", "0722", "0723", "0724", "0731", "0732", "1022"],
+        "Marketing Digital y Comercio Electr\u{00F3}nico" => ["0211", "0414", "0416"],
+        "Programaci\u{00F3}n y Desarrollo de Software" => ["0612", "0613"],
+        "Redes, Cloud y Ciberseguridad" => ["0612", "0613", "0714"],
+        "Salud y Bienestar" => ["0911", "0912", "0913", "0914", "0915", "0916", "0917", "0921", "0922", "0923", "1014", "1021", "1022"],
+        "Sostenibilidad, Medio Ambiente y Agroalimentaci\u{00F3}n" => ["0521", "0522", "0532", "0712", "0721", "0811", "0812", "0821", "0831", "0841", "1021"],
+        "Tecnolog\u{00ED}as de la Informaci\u{00F3}n y la Comunicaci\u{00F3}n (General)" => ["0611", "0612", "0613", "0714"],
+    ];
+
+    public static function categoryMatchesIsced(string $category, ?string $iscedCode): ?bool
+    {
+        $code = trim((string) $iscedCode);
+        if ($code === '' || !isset(self::CATEGORY_ISCED_MAP[$category])) {
+            return null;
+        }
+        return in_array($code, self::CATEGORY_ISCED_MAP[$category], true);
+    }
+
+    private function hasDexProfilesAudit(): bool
+    {
+        if ($this->dexProfilesAuditReady !== null) {
+            return $this->dexProfilesAuditReady;
+        }
+        try {
+            $count = (int) $this->connection->executeQuery(
+                "SELECT COUNT(*) FROM information_schema.columns "
+                . "WHERE table_schema = DATABASE() AND table_name = 'dexprofiles_items' "
+                . "AND column_name IN ('audit_verdict', 'isced_f_code', 'audit_json')"
+            )->fetchOne();
+            $this->dexProfilesAuditReady = ($count === 3);
+        } catch (\Throwable) {
+            $this->dexProfilesAuditReady = false;
+        }
+        return $this->dexProfilesAuditReady;
+    }
+
+    private function categoryConsensusSqlCondition(bool $expectMatch): string
+    {
+        if (!$this->hasDexProfilesAudit()) {
+            return '1=0';
+        }
+        $branches = [];
+        foreach (self::CATEGORY_ISCED_MAP as $category => $codes) {
+            $quotedCategory = $this->connection->quote($category);
+            $quotedCodes = implode(',', array_map([$this->connection, 'quote'], $codes));
+            $branches[] = "WHEN {$quotedCategory} THEN dp.isced_f_code IN ({$quotedCodes})";
+        }
+        $caseExpr = 'CASE p.proposed_value ' . implode(' ', $branches) . ' ELSE FALSE END';
+        $predicate = $expectMatch ? "({$caseExpr})" : "NOT ({$caseExpr})";
+        return "p.status='pending' AND p.proposal_kind='field' AND p.field_name='category' "
+            . "AND EXISTS (SELECT 1 FROM dexprofiles_items dp "
+            . "WHERE dp.item_id=p.item_id AND dp.audit_verdict='course' "
+            . "AND dp.isced_f_code IS NOT NULL AND dp.isced_f_code<>'' AND {$predicate})";
+    }
+
+    private function attachAuditSignals(array $items): array
+    {
+        if (!$items || !$this->hasDexProfilesAudit()) {
+            return $items;
+        }
+        $ids = array_values(array_unique(array_filter(
+            array_map(static fn ($item) => (int) ($item['id'] ?? 0), $items),
+            static fn ($id) => $id > 0
+        )));
+        if (!$ids) {
+            return $items;
+        }
+        [$placeholders, $params, $types] = $this->inList($ids, 'audit_id_');
+        $rows = $this->connection->executeQuery(
+            "SELECT item_id, audit_verdict, audit_score, resource_granularity, non_course_category, "
+            . "bloom_peak, estimated_hours, isced_f_code, garbage_exempt, audit_json "
+            . "FROM dexprofiles_items WHERE item_id IN ({$placeholders})",
+            $params,
+            $types
+        )->fetchAllAssociative();
+        if (!$rows) {
+            return $items;
+        }
+        $byId = [];
+        foreach ($rows as $row) {
+            $itemId = (int) $row['item_id'];
+            $verdict = trim((string) ($row['audit_verdict'] ?? ''));
+            if ($verdict === '') {
+                continue;
+            }
+            $decoded = is_string($row['audit_json'] ?? null) && $row['audit_json'] !== ''
+                ? json_decode($row['audit_json'], true)
+                : null;
+            $iscedCode = trim((string) ($row['isced_f_code'] ?? ''));
+            $iscedLabel = is_array($decoded) ? trim((string) ($decoded['isced_f_label'] ?? '')) : '';
+            $pacing = is_array($decoded) ? trim((string) ($decoded['pacing'] ?? '')) : '';
+            $hoursSource = is_array($decoded) ? trim((string) ($decoded['hours_source'] ?? '')) : '';
+            $byId[$itemId] = [
+                'verdict' => $verdict,
+                'score' => $row['audit_score'] !== null ? (int) $row['audit_score'] : null,
+                'granularity' => trim((string) ($row['resource_granularity'] ?? '')),
+                'non_course_category' => trim((string) ($row['non_course_category'] ?? '')),
+                'bloom_peak' => trim((string) ($row['bloom_peak'] ?? '')),
+                'estimated_hours' => $row['estimated_hours'] !== null ? (float) $row['estimated_hours'] : null,
+                'hours_source' => $hoursSource,
+                'pacing' => $pacing,
+                'isced_f_code' => $iscedCode,
+                'isced_f_label' => $iscedLabel,
+                'garbage_exempt' => (bool) ($row['garbage_exempt'] ?? false),
+            ];
+        }
+        foreach ($items as $index => $item) {
+            $itemId = (int) ($item['id'] ?? 0);
+            if (!isset($byId[$itemId])) {
+                continue;
+            }
+            $audit = $byId[$itemId];
+            $items[$index]['course_audit'] = $audit;
+            if (!empty($items[$index]['proposals']) && is_array($items[$index]['proposals'])) {
+                foreach ($items[$index]['proposals'] as $pIndex => $proposal) {
+                    if (($proposal['field_name'] ?? '') !== 'category') {
+                        continue;
+                    }
+                    $match = self::categoryMatchesIsced(
+                        (string) ($proposal['proposed_value'] ?? ''),
+                        $audit['isced_f_code']
+                    );
+                    $items[$index]['proposals'][$pIndex]['flash_isced_code'] = $audit['isced_f_code'];
+                    $items[$index]['proposals'][$pIndex]['flash_isced_label'] = $audit['isced_f_label'];
+                    $items[$index]['proposals'][$pIndex]['flash_consensus'] = $match === null
+                        ? null
+                        : ($match ? 'agree' : 'diverge');
+                }
+            }
         }
         return $items;
     }

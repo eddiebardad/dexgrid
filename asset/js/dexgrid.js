@@ -633,6 +633,53 @@
         const value = String(cell.getValue() ?? "");
         return `<span class="dexgrid-truncate" title="${escapeHtml(value)}">${escapeHtml(value)}</span>`;
     };
+    const auditGranularityLabels = {
+        full_course: "Curso",
+        micro_course: "Micro",
+        guided_lab: "Lab",
+        reference_guide: "Gu\u00eda",
+    };
+    const auditBloomLabels = {
+        "0_recordar": "Recordar",
+        "1_comprender": "Comprender",
+        "2_aplicar": "Aplicar",
+        "3_analizar": "Analizar",
+        "4_evaluar": "Evaluar",
+        "5_crear": "Crear",
+    };
+    const renderCourseAuditChips = (audit) => {
+        if (!audit || typeof audit !== "object" || !audit.verdict) return null;
+        const rowEl = document.createElement("div");
+        rowEl.className = "dexgrid-audit-chips";
+        const addChip = (text, tone = "", tip = "") => {
+            const chip = document.createElement("span");
+            chip.className = `dexgrid-audit-chip${tone ? ` is-${tone}` : ""}`;
+            chip.textContent = text;
+            if (tip) chip.title = tip;
+            rowEl.append(chip);
+        };
+        if (audit.verdict === "not_a_course") {
+            const scoreTxt = Number.isInteger(audit.score) ? ` (${audit.score})` : "";
+            addChip(`No-curso${scoreTxt}`, "danger", audit.non_course_category ? `Flash s1: ${audit.non_course_category}` : "Marcado por Flash s1 como no-curso");
+            return rowEl;
+        }
+        if (audit.verdict === "uncertain") {
+            const scoreTxt = Number.isInteger(audit.score) ? ` (${audit.score})` : "";
+            addChip(`Dudoso${scoreTxt}`, "warn", "Veredicto incierto en auditor\u00eda Flash s1");
+        }
+        const gran = auditGranularityLabels[audit.granularity];
+        if (gran) addChip(gran, "", `Granularidad Flash s1: ${audit.granularity}`);
+        if (typeof audit.estimated_hours === "number" && audit.estimated_hours > 0) {
+            const h = Number.isInteger(audit.estimated_hours) ? String(audit.estimated_hours) : audit.estimated_hours.toFixed(1).replace(/\.0$/, "");
+            addChip(`${h} h`, "", audit.hours_source === "explicit" ? "Duraci\u00f3n expl\u00edcita en fuente" : "Duraci\u00f3n estimada por Flash s1");
+        }
+        const bloom = auditBloomLabels[audit.bloom_peak];
+        if (bloom) addChip(bloom, "", `Pico cognitivo Bloom: ${bloom}`);
+        if (audit.isced_f_code) {
+            addChip(`CINE ${audit.isced_f_code}`, "cine", audit.isced_f_label ? `UNESCO CINE-F 2013: ${audit.isced_f_code} \u2014 ${audit.isced_f_label}` : `UNESCO CINE-F ${audit.isced_f_code}`);
+        }
+        return rowEl.childElementCount ? rowEl : null;
+    };
     const courseTitleFormatter = (cell) => {
         const row = cell.getRow().getData();
         const value = String(cell.getValue() ?? "");
@@ -652,6 +699,8 @@
             link.addEventListener("click", (event) => event.stopPropagation());
             container.append(link);
         }
+        const auditChips = renderCourseAuditChips(row.course_audit);
+        if (auditChips) container.append(auditChips);
         return container;
     };
     const keywordFormatter = (cell) => {
@@ -730,6 +779,18 @@
             badge.className = `dexgrid-proposal-badge ${proposal.status === "applied" ? "is-applied" : ""}`;
             badge.textContent = proposalFieldLabels[proposal.field_name] || "Propuesta";
             heading.append(badge);
+            if (proposal.field_name === "category" && proposal.flash_consensus) {
+                const consensusBadge = document.createElement("span");
+                const isAgree = proposal.flash_consensus === "agree";
+                const code = String(proposal.flash_isced_code || "");
+                const cineDesc = proposal.flash_isced_label ? `${code} (${proposal.flash_isced_label})` : code;
+                consensusBadge.className = `dexgrid-proposal-consensus ${isAgree ? "is-agree" : "is-diverge"}`;
+                consensusBadge.textContent = isAgree ? `\u2713 Pro+Flash ${code}` : `\u26a0 Flash ${code}`;
+                consensusBadge.title = isAgree
+                    ? `Doble consenso con voto ciego Flash CINE-F ${cineDesc}`
+                    : `Voto ciego Flash CINE-F difiere: ${cineDesc}`;
+                heading.append(consensusBadge);
+            }
             const confidence = document.createElement("span");
             confidence.className = "dexgrid-proposal-confidence";
             confidence.textContent = `Confianza ${proposal.confidence}`;

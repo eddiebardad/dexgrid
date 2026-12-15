@@ -1469,3 +1469,61 @@ dialog::backdrop {
 #dexgrid-table .tabulator-header .tabulator-col[tabulator-field="title"]:hover {
     border-right-color: var(--dexgrid-accent) !important;
 }
+.dexgrid-audit-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin-top: 2px;
+}
+
+.dexgrid-audit-chip {
+    display: inline-block;
+    padding: 1px 5px;
+    border: 1px solid #dbe3ef;
+    border-radius: 4px;
+    background: #f8fafc;
+    color: #475569;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+
+.dexgrid-audit-chip.is-cine {
+    border-color: #c7d2fe;
+    background: #eef2ff;
+    color: #3730a3;
+}
+
+.dexgrid-audit-chip.is-warn {
+    border-color: #fde68a;
+    background: #fffbeb;
+    color: #92400e;
+}
+
+.dexgrid-audit-chip.is-danger {
+    border-color: #fecaca;
+    background: #fef2f2;
+    color: #991b1b;
+}
+
+.dexgrid-proposal-consensus {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.dexgrid-proposal-consensus.is-agree {
+    border: 1px solid #86efac;
+    background: #dcfce7;
+    color: #166534;
+}
+
+.dexgrid-proposal-consensus.is-diverge {
+    border: 1px solid #fcd34d;
+    background: #fef3c7;
+    color: #92400e;
+}
