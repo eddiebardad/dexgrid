@@ -640,12 +640,10 @@
         reference_guide: "Gu\u00eda",
     };
     const auditBloomLabels = {
-        "0_recordar": "Recordar",
         "1_comprender": "Comprender",
         "2_aplicar": "Aplicar",
         "3_analizar": "Analizar",
-        "4_evaluar": "Evaluar",
-        "5_crear": "Crear",
+        "4_crear": "Crear",
     };
     const renderCourseAuditChips = (audit) => {
         if (!audit || typeof audit !== "object" || !audit.verdict) return null;

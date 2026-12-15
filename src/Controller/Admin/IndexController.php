@@ -3261,14 +3261,20 @@ class IndexController extends AbstractActionController
         if (!$ids) {
             return $items;
         }
-        [$placeholders, $params, $types] = $this->inList($ids, 'audit_id_');
-        $rows = $this->connection->executeQuery(
-            "SELECT item_id, audit_verdict, audit_score, resource_granularity, non_course_category, "
-            . "bloom_peak, estimated_hours, isced_f_code, garbage_exempt, audit_json "
-            . "FROM dexprofiles_items WHERE item_id IN ({$placeholders})",
-            $params,
-            $types
-        )->fetchAllAssociative();
+        try {
+            [$placeholders, $params, $types] = $this->integerParameters($ids, 'audit_id');
+            $placeholderSql = implode(', ', $placeholders);
+            $rows = $this->connection->executeQuery(
+                "SELECT item_id, audit_verdict, audit_score, resource_granularity, non_course_category, "
+                . "bloom_peak, estimated_hours, isced_f_code, garbage_exempt, audit_json "
+                . "FROM dexprofiles_items WHERE item_id IN ({$placeholderSql})",
+                $params,
+                $types
+            )->fetchAllAssociative();
+        } catch (\Throwable $exception) {
+            error_log('DexGrid audit overlay skipped: ' . get_class($exception) . ': ' . $exception->getMessage());
+            return $items;
+        }
         if (!$rows) {
             return $items;
         }
