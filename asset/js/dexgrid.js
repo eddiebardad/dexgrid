@@ -12,6 +12,19 @@
     }
     const storageKey = "cursodex.dexgrid.cart.v1";
     const columnStorageKey = "cursodex.dexgrid.columns.v1";
+    const titleWidthStorageKey = "cursodex.dexgrid.title_width.v1";
+    const proposalsWidthStorageKey = "cursodex.dexgrid.proposals_width.v1";
+    const defaultTitleWidth = 280;
+    const defaultProposalsWidth = 410;
+    const readStoredWidth = (key, fallback, min, max) => {
+        try {
+            const raw = Number(localStorage.getItem(key));
+            if (Number.isFinite(raw) && raw >= min && raw <= max) {
+                return Math.round(raw);
+            }
+        } catch {}
+        return fallback;
+    };
     const columnOptions = [
         { field: "is_public", label: "Estado" },
         { field: "category", label: "Categoría" },
@@ -624,8 +637,9 @@
         const row = cell.getRow().getData();
         const value = String(cell.getValue() ?? "");
         const container = document.createElement("div");
+        container.className = "dexgrid-title-cell";
         const title = document.createElement("span");
-        title.className = "dexgrid-truncate";
+        title.className = "dexgrid-title-text";
         title.title = value;
         title.textContent = value;
         container.append(title);
@@ -1019,8 +1033,29 @@
             visible: visibleColumns.has("is_public"),
             ...dataColumnSettings.is_public,
         },
-        { title: "Título", field: "title", editor: "input", width: 230, minWidth: 230, maxWidth: 230, frozen: true, formatter: courseTitleFormatter },
-        { title: "Propuestas IA", field: "proposals", headerSort: false, width: 410, minWidth: 360, resizable: true, formatter: proposalFormatter, variableHeight: true },
+        {
+            title: "Título",
+            field: "title",
+            editor: "input",
+            width: readStoredWidth(titleWidthStorageKey, defaultTitleWidth, 180, 680),
+            minWidth: 180,
+            maxWidth: 680,
+            resizable: true,
+            variableHeight: true,
+            frozen: true,
+            formatter: courseTitleFormatter,
+        },
+        {
+            title: "Propuestas IA",
+            field: "proposals",
+            headerSort: false,
+            width: readStoredWidth(proposalsWidthStorageKey, defaultProposalsWidth, 320, 780),
+            minWidth: 320,
+            maxWidth: 780,
+            resizable: true,
+            formatter: proposalFormatter,
+            variableHeight: true,
+        },
         ...columnOptions.filter(({ field }) => field !== "is_public").map(({ field, label }) => ({
             title: label,
             field,
@@ -1079,6 +1114,41 @@
             row.getElement().classList.toggle("dexgrid-changed", Boolean(change));
         },
     });
+
+    table.on("columnResized", (column) => {
+        const field = column.getField();
+        const width = Math.round(column.getWidth());
+        if (field === "title") {
+            try { localStorage.setItem(titleWidthStorageKey, String(width)); } catch {}
+        } else if (field === "proposals") {
+            try { localStorage.setItem(proposalsWidthStorageKey, String(width)); } catch {}
+        }
+        if (field === "title" || field === "proposals") {
+            requestAnimationFrame(() => {
+                table.getRows("active").forEach((row) => row.normalizeHeight());
+            });
+        }
+    });
+
+    document.querySelector("#dexgrid-table")?.addEventListener("dblclick", (event) => {
+        const handle = event.target instanceof Element
+            ? event.target.closest(".tabulator-header .tabulator-col-resize-handle")
+            : null;
+        if (!handle) return;
+        event.stopPropagation();
+        const titleHeader = handle.closest('[tabulator-field="title"]');
+        const proposalsHeader = handle.closest('[tabulator-field="proposals"]');
+        if (titleHeader) {
+            try { localStorage.removeItem(titleWidthStorageKey); } catch {}
+            table.getColumn("title")?.setWidth(defaultTitleWidth);
+        } else if (proposalsHeader) {
+            try { localStorage.removeItem(proposalsWidthStorageKey); } catch {}
+            table.getColumn("proposals")?.setWidth(defaultProposalsWidth);
+        }
+        requestAnimationFrame(() => {
+            table.getRows("active").forEach((row) => row.normalizeHeight());
+        });
+    }, true);
 
     function setActiveCell(cell) {
         if (activeCell) activeCell.getElement().classList.remove("dexgrid-paste-target");

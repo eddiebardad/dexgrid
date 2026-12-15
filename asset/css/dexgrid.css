@@ -1427,3 +1427,45 @@ dialog::backdrop {
 .dexgrid-profile-link:focus {
     text-decoration: underline;
 }
+#dexgrid-table .tabulator-row .tabulator-cell[tabulator-field="title"] {
+    white-space: normal !important;
+    text-overflow: clip !important;
+    overflow-wrap: break-word;
+    vertical-align: top;
+}
+
+.dexgrid-title-cell {
+    display: flex;
+    flex-direction: column;
+    gap: .2rem;
+    padding-right: 6px;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+.dexgrid-title-text {
+    display: block;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: normal;
+    line-height: 1.35;
+}
+
+#dexgrid-table .tabulator-header .tabulator-col[tabulator-field="title"] .tabulator-col-resize-handle,
+#dexgrid-table .tabulator-row .tabulator-cell[tabulator-field="title"] .tabulator-col-resize-handle {
+    right: 0;
+    width: 8px;
+    margin-left: 0;
+    margin-right: 0;
+    z-index: 20;
+    cursor: col-resize;
+}
+
+#dexgrid-table .tabulator-header .tabulator-col[tabulator-field="title"] .tabulator-col-resize-handle:hover,
+#dexgrid-table .tabulator-row .tabulator-cell[tabulator-field="title"] .tabulator-col-resize-handle:hover {
+    background: rgb(29 78 216 / 18%);
+}
+
+#dexgrid-table .tabulator-header .tabulator-col[tabulator-field="title"]:hover {
+    border-right-color: var(--dexgrid-accent) !important;
+}
